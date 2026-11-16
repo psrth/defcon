@@ -1,0 +1,16 @@
+models:
+  base_url: https://openrouter.ai/api/v1
+  key: env:OPENROUTER_API_KEY     # where the token lives
+  smart: z-ai/glm-5.3
+  small: deepseek/deepseek-v4-flash
+
+sandbox:
+  provider: docker                # the local default, or a remote sandbox provider
+  max_agents: 8                   # how many agents run at once
+
+targets: targets/                 # everything in here is in scope
+
+actions:                          # shadow -> approval -> automatic, or never
+  comment_on_pull_request: shadow
+  revoke_key: shadow
+  delete_resource: never

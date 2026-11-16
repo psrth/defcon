@@ -1,0 +1,9 @@
+{
+  "name": "defcon",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "start": "bun harness/core/main.ts"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+.env
+
+# what defcon protects, and what a running defcon produces
+targets/*
+!targets/.gitkeep
+data/*
+!data/.gitkeep
