@@ -40,8 +40,8 @@ It reads as a tree, and it is stored as a graph, because one claim can support s
 | Risk | High, Medium or Low: how much is exposed if the claim is false |
 | Valid until | A time limit, a change to something it depends on, or both |
 | Depends on | The files, cloud resources and credentials the claim relies on |
-| Method | The reusable check, such as a test or a query |
-| Evidence | What the last check found, from inside and from outside |
+| Method | The reusable check, such as a test or a query. Usually the adversarial pass, saved. |
+| Evidence | What the last check found: the analytical pass and the adversarial pass |
 | History | Past runs: date, which model, result |
 
 Example:
@@ -53,8 +53,9 @@ Risk         High (any customer could read any other customer's refunds)
 Valid until  src/billing/refunds.ts changes, or 30 days
 Depends on   src/billing/refunds.ts
 Method       test: customer A requests customer B's refund, expects "denied"
-Evidence     inside: ownership check on line 42
-             outside: request denied on 14 Nov
+Evidence     analytical: ownership check on line 42
+             adversarial: as customer A, requested 40 of customer B's
+             refunds on 14 Nov; all were denied
 History      14 Nov, large model A, checked by large model B, True
 ```
 
@@ -62,9 +63,9 @@ History      14 Nov, large model A, checked by large model B, True
 
 **State** is the result of the last check.
 
-- **True**: checked from inside and from outside, and both agree.
+- **True**: the analytical pass and the adversarial pass agree that it holds.
 - **False**: shown to be false.
-- **Unchecked**: never checked, out of date, or checked from inside only. The reason is recorded.
+- **Unchecked**: never checked, out of date, or covered by the analytical pass only. The reason is recorded.
 
 **Risk** is set for every claim, whatever its state, from what becomes reachable if the claim is false.
 
@@ -85,22 +86,46 @@ The first run is long and thorough. It does not assume the system is safe when d
 2. **Break a claim down.** Ask what must be true for it to hold.
 3. **Explore the system and attach what is found.** Breaking claims down only gives general categories. The specific branches come from what exists: data stores, secrets, credentials, entry points and trust relationships. Each one produces claims from a fixed set of types, such as "readable only by", "accepted only by" and "stored only in".
    Example: the harness finds a key named `ci-deploy` in the CI settings. That produces the claim "the ci-deploy key can only upload build artifacts".
-4. **Check each bottom claim from inside and from outside.** See the next section.
+4. **Check each bottom claim with two passes.** See the next section.
 5. **Look for gaps.** For each parent, ask how it could be false while every claim beneath it is true. Each answer becomes a new claim.
    Example: the parent is "only the billing-api service can act as billing-prod". The one claim beneath it says the trust policy is correct. The gap is that another credential with administrator access could act as any role. That adds "no other credential gives the same access as billing-prod".
 6. **Work out what each claim protects.** This sets the risk. A claim that protects a great deal and rests on a single control is reported, even if nobody has broken it.
 7. **Repeat with different models.** Different models find different branches. Paths toward the most valuable data are expanded first, and branches that were not expanded are recorded.
 
-## Checking from inside and from outside
+## Two passes for every claim
 
-There is one swarm, and it tests each claim two ways.
+There is one swarm, and it checks each claim with two passes.
 
-- **Inside**: read the code and configuration, and decide whether the claim holds by construction.
-- **Outside**: try to break the claim from three starting positions: an anonymous internet user, a newly signed-up customer, and someone holding one internal credential.
+- **Analytical pass**: read the code and configuration, and reason about whether the claim holds.
+- **Adversarial pass**: state what should be observable if the claim is true, then try to observe the opposite.
 
-If the two disagree, the claim is false. Example: the configuration marks the admin API as internal-only, but a request from the public internet gets a response. A second route exposes it.
+A claim is True only when both passes agree. If they disagree, the claim is False, and the analysis was wrong.
 
-The harness drives existing scanners and tests for the outside checks. It never uses a credential that it finds.
+Example. The claim is "the search endpoint cannot be used for SQL injection".
+
+```
+Analytical   all 4 queries in search.ts use parameters, so input cannot
+             change a query's structure
+Adversarial  prediction: no injection input alters a query
+             tried 500 inputs across 6 classes as a logged-in customer
+             result: none succeeded
+```
+
+A second example, where the passes disagree: the configuration marks the admin API as internal-only, but a request from the public internet gets a response. A second route exposes it.
+
+How the two passes work together:
+
+- **The analytical pass aims the adversarial pass.** If the analysis finds one query built by joining strings, the inputs go there first.
+- **The adversarial pass becomes the claim's method.** Once written, it is a reusable test, so later re-checks run as code without a model.
+- **Starting position is a setting of the adversarial pass.** It can run as an anonymous internet user, as a newly signed-up customer, or as someone holding one internal credential.
+- **It does not need a deployed system.** If the code can be started in a sandbox, the adversarial pass runs with only a cloned repository.
+
+Limits:
+
+- **Passing is not proof.** The evidence records what was tried, so a later run can extend it.
+- **Some claims have no adversarial form**, such as base assumptions. Each claim type declares whether one exists. A claim without one rests on analysis alone and is marked as such.
+- **Inputs are harmless.** They come from established test sets and only detect a flaw, for example through an error or a timing difference. Nothing modifies or deletes data.
+- **A found credential is never used.**
 
 ## Keeping the graph current
 
@@ -124,8 +149,8 @@ Nothing is required beyond a model API key. More connections allow more claims t
 
 | Setup | What it allows |
 |---|---|
-| A cloned repository | The graph is built from code, configuration and git history. Claims are checked from inside only. |
-| Plus a running target | Outside checks, against a system you own, limited by a scope file. Staging by default. |
+| A cloned repository | The graph is built from code, configuration and git history. The analytical pass runs on every claim. The adversarial pass runs where the code can be started in a sandbox. |
+| Plus a running target | The adversarial pass against a running system you own, limited by a scope file. Staging by default. |
 | Plus connectors (code host, cloud, logs, notifications) | Live settings are checked, changes trigger re-checks, and findings reach people. |
 
 Example: with only the repository, the CI key's permissions are not visible and that claim is Unchecked. With the cloud account connected, the harness reads the permissions and the claim becomes False.
