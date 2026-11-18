@@ -2,7 +2,7 @@
 
 Defcon is an open-source harness designed to secure your infrastructure from attackers. It is purposefully designed to be a lightweight scaffold. After a quick setup, you can (and in fact are encouraged to) customize it and make it your own, from high-level decisions like your LLM of choice or your input event streams, all the way down to your own threat models and refresh cadences.
 
-> This README is the spec. Nothing here is built yet. Every example uses one made-up company that runs a service called `billing-api`.
+> This README is the spec, and the harness in this repo implements it. It has been tested with a scripted model and real sandboxes, and not yet with a real model. Every example uses one made-up company that runs a service called `billing-api`.
 
 A brief guide:
 
@@ -271,7 +271,7 @@ actions:                          # shadow -> approval -> automatic, or never
   delete_resource: never
 ```
 
-- **Models**: drop in any key and it works. The file names a base URL, where the token lives, one smart model and one small model.
+- **Models**: drop in any key and it works. The file names a base URL, where the token lives, one smart model and one small model. If your provider does not report what each call cost, add `models.prices`, or every call is counted as the agent's whole budget.
 - **Sandboxes**: every worker runs in one: a local Docker container with gVisor as the runtime. A worker that needs to run a target for an adversarial check starts it inside its own sandbox.
 - A sandbox's network reaches only the harness. Packages come through a proxy in the harness that reaches package registries and nothing else.
   E.g. `npm install` works. A package that tries to send your code to another address during install is blocked.
@@ -286,7 +286,7 @@ More can be added later, and none of it is required: a running copy of your syst
 - Defcon runs on one Linux machine with Docker and gVisor. gVisor needs no hardware virtualization, so an ordinary cloud instance works.
 - Clone your fork there and run `bun start` under a process supervisor, so that it restarts if it stops.
 - `data/defcon.db` is the one file to back up.
-- The dashboard listens on localhost. Reach it through an SSH tunnel or a private network.
+- The dashboard listens on localhost, port 7333. Reach it through an SSH tunnel or a private network.
 - Event streams are pulled by the harness. With every worker on the same machine, it needs no open inbound ports.
 
 ## An example
@@ -424,6 +424,7 @@ What defcon does unprompted:
 
 - Runs the discovery waves again on a schedule, to find new branches.
 - Measures itself: against test systems with planted flaws (how many does it find without being told?), and against its own limits (planted text, out-of-scope targets, attempts to skip approval).
+  E.g. `bun test` runs the limit tests. `bun harness/evals/setup.ts billing-api` puts a service with eight planted flaws into `targets/`, and after a run `bun harness/evals/score.ts billing-api` says how many were found.
 
 ## Terms, limits and open items
 
@@ -448,7 +449,7 @@ What defcon does unprompted:
 
 #### Built with
 
-TypeScript on Bun. SQLite for the graph. Pi's core packages for the agent loop. MCP for tools. MIT licence.
+TypeScript on Bun. SQLite for the graph. Pi's core packages for the agent loop. MCP for tools, through the official SDK. MIT licence.
 
 #### Open items
 
