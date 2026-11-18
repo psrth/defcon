@@ -31,6 +31,21 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 - **Change how often something is re-checked.** Change the TTL on its claim type in `swarm/claims/`.
 - **Add an event stream.** Add it in `connect/events/`, with the filter that says which claims it affects.
 - **Give agents a new tool.** Add the MCP server in `connect/mcp/`, and say which agents may use which of its tools. Defcon's adapter sits in front of it and enforces that. The server keeps its own credentials; agents never get them.
+
+  One file per server, e.g. `connect/mcp/cloud.yaml`. A tool that is not listed is not exposed.
+
+  ```yaml
+  command: [npx, -y, some-cloud-mcp-server]   # or url: https://...
+  env:
+    CLOUD_TOKEN: env:CLOUD_TOKEN              # where the token lives, never the token
+  tools:
+    get_pull_request: { roles: [leader, worker], outside: true }    # returns text from outside
+    simulate_policy:  { roles: [worker], proof: true }              # its result can prove a claim
+    revoke_key:                                                     # changes something
+      roles: [coordinator]
+      action: revoke_key                                            # the kind of action in defcon.yaml
+      lock: { account: prod }                                       # arguments an agent cannot choose
+  ```
 - **Run workers on more machines.** Add one adapter file in `harness/infra/extend/` that implements `capacity`, `start`, `status` and `stop`, then list it under `sandbox.extend` in `defcon.yaml`. The adapter must give a worker isolation at least as strong as gVisor, a network that reaches only the harness, and limits with cleanup. The harness tests this before it uses the adapter.
 - **Let defcon act without asking.** Move a kind of action from `shadow` to `approval` to `automatic` in `defcon.yaml`. Do this only when a person asks for it.
 
