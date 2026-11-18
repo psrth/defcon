@@ -36,7 +36,7 @@ export default function local(opts: { max_agents: number; ports: Ports }): Adapt
         ...job.targets.flatMap((t) => ["-v", `${t.from}:${t.to}:ro`]),
       ];
       // gVisor's own processes count toward the process limit, so it cannot be set very low.
-      await $`docker run -d --rm --runtime=runsc --network ${NET} --name defcon-${job.id} --label defcon=worker --memory 2g --cpus 2 --pids-limit 512 -v ${root}harness/core/agent.ts:/defcon/agent.ts:ro ${args} ${IMAGE} bun /defcon/agent.ts`.quiet();
+      await $`docker run -d --rm --runtime=runsc --network ${NET} --name defcon-${job.id} --label defcon=worker --memory 2g --cpus 2 --pids-limit 512 -v ${root}harness/core/agent.ts:/defcon/agent.ts:ro -v ${root}node_modules:/defcon/node_modules:ro ${args} ${IMAGE} bun /defcon/agent.ts`.quiet();
     },
     async status(id) {
       const out = await $`docker inspect defcon-${id} --format ${"{{.State.Running}}"}`.quiet().nothrow();
