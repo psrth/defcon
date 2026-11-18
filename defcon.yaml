@@ -7,7 +7,11 @@ models:
 sandbox:
   provider: docker                # local Docker, with gVisor as the runtime
   max_agents: 8                   # how many agents run at once
+  max_sandboxes: 8                # how many sandboxes run at once
   extend: []                      # adapters for more machines, tried in order
+
+spend:
+  monthly_usd: 100                # the swarm stops when this is spent
 
 targets: targets/                 # everything in here is in scope
 
