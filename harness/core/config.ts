@@ -3,7 +3,8 @@ import { YAML } from "bun";
 
 export type Mode = "shadow" | "approval" | "automatic" | "never";
 export type Config = {
-  models: { base_url: string; key: string; smart: string; small: string };
+  // `prices` (US dollars per million tokens) is only needed when the provider does not report what each call cost.
+  models: { base_url: string; key: string; smart: string; small: string; prices?: Record<"smart" | "small", { input: number; output: number }> };
   sandbox: { provider: "docker"; max_agents: number; max_sandboxes: number; extend: { use: string; max_agents: number }[] };
   spend: { monthly_usd: number };
   targets: string;
