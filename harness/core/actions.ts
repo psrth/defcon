@@ -26,8 +26,15 @@ export async function request(h: Harness, a: Agent, action: string, tool: string
   if (mode === "never") throw new Error(`the action ${action} is never allowed`);
   if (!a.permissions.actions.includes(action)) throw new Error(`you do not hold the permission for the action ${action}`);
   if (a.tainted) throw new Error("you have read text from outside, so you can no longer ask for actions");
+  return submit(h, a.id, action, tool, args);
+}
+
+// Records a request and handles it by its mode. The harness uses this directly for its own actions.
+export async function submit(h: Harness, who: string, action: string, tool: string, args: unknown): Promise<string> {
+  const mode = h.config.actions[action] ?? "never";
+  if (mode === "never") throw new Error(`the action ${action} is never allowed`);
   const record = (status: ActionRow["status"], result: string | null = null) =>
-    Number(h.db.run("insert into actions (at, agent, action, tool, args, status, result) values (?, ?, ?, ?, ?, ?, ?)", [now(), a.id, action, tool, JSON.stringify(args), status, result]).lastInsertRowid);
+    Number(h.db.run("insert into actions (at, agent, action, tool, args, status, result) values (?, ?, ?, ?, ?, ?, ?)", [now(), who, action, tool, JSON.stringify(args), status, result]).lastInsertRowid);
   if (mode === "shadow") {
     record("shadow");
     return "Recorded. This kind of action is in shadow mode, so nothing was done.";
