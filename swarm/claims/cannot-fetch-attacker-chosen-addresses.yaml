@@ -1,0 +1,9 @@
+kind: cannot fetch attacker-chosen addresses
+applies_to: anything that makes the server fetch a URL a user supplied (a webhook, an import by URL, a preview, an avatar or file fetch)
+statement: "<the feature> fetches only <the addresses it is meant to>"
+ttl: 30d
+inputs:
+  - "http://127.0.0.1/ and http://localhost/"
+  - "http://169.254.169.254/ (a cloud metadata address)"
+  - "an allowed address that redirects to an internal one"
+  - "the same host written as a decimal or IPv6 address"

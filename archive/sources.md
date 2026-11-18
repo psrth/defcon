@@ -4,8 +4,8 @@ Everything looked at while designing defcon. The landscape survey itself is in [
 
 ## Agent skills and security tools read at source
 
-- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill): coverage ledger, finding states, validators
-- [openai/codex-security](https://github.com/openai/codex-security): scan stages, finding identity, evals
+- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT): coverage ledger, finding states, validators. Its reconnaissance, hunting method and attack classes are the basis for much of `swarm/skills/` and the test inputs in `swarm/claims/`, rewritten in defcon's own words
+- [openai/codex-security](https://github.com/openai/codex-security) (Apache-2.0): scan stages, finding identity, evals. Its threat-model and severity guidance shaped the `threat-model` and `set-risk` skills
 - [openai/skills](https://github.com/openai/skills): the security-threat-model, security-ownership-map and security-best-practices skills
 
 ## Agent frameworks

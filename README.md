@@ -85,6 +85,9 @@ It discovers them, starting from the top claim, in waves:
 
 Waves repeat, with different models, until several in a row add nothing new.
 
+Before the first wave, one worker writes a threat model of each target: what it is, how to run it, what is worth protecting, who acts, and where input enters. Every worker started on that target afterwards is given it.
+E.g. the threat model records "start it with `bun src/server.ts`", so the adversarial worker that later attacks the search endpoint does not have to work that out again.
+
 A person can add a claim too. They ask their own agent, and it adds the claim through the harness, so that it lands in the right place in the graph. The swarm checks it and builds under it like any other claim, and can never delete it.
 E.g. you tell your agent "the analytics vendor must never receive card numbers". It becomes a claim under "customer data stays private", and the next wave attaches claims about the nightly export under it.
 

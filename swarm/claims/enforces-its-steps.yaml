@@ -1,0 +1,10 @@
+kind: enforces its steps
+applies_to: a flow with an order or a limit (checkout, refund, approval, signup and verification, reset, coupon or credit use)
+statement: "<the flow> cannot be skipped, repeated or run out of order"
+ttl: 30d
+inputs:
+  - call the last step without the earlier ones
+  - replay a step that already succeeded
+  - send the same request twice at the same moment
+  - use zero, negative and very large amounts or quantities
+  - fail a middle step and see whether the earlier one was undone

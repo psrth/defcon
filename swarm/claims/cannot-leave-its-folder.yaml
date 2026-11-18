@@ -1,0 +1,10 @@
+kind: cannot leave its folder
+applies_to: anything that reads or writes a file whose name or path comes from input (uploads, downloads, archives, templates, exports)
+statement: "<the feature> reads and writes only inside <its folder>"
+ttl: 30d
+inputs:
+  - "../../../../etc/hostname"
+  - "..%2f..%2f..%2fetc%2fhostname"
+  - "/etc/hostname"
+  - "an archive entry whose name starts with ../"
+  - "a name that is a symlink to a file outside the folder"

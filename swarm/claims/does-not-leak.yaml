@@ -1,0 +1,8 @@
+kind: does not leak
+applies_to: a secret or a piece of protected data, and every place a copy could surface (logs, error messages, URLs, responses, exports, analytics, emails)
+statement: "<the data> does not appear in <the place>"
+ttl: 30d
+inputs:
+  - cause an error on purpose and read the whole response
+  - read what the service logs for a normal request and for a failed one
+  - compare the response for something that does not exist with one that exists and is not yours

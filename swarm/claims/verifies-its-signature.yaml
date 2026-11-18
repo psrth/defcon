@@ -1,0 +1,9 @@
+kind: verifies its signature
+applies_to: a webhook or callback that another system calls
+statement: "<the webhook> acts only on requests signed by <the sender>"
+ttl: 30d
+inputs:
+  - send the request with no signature
+  - send it with a wrong signature
+  - send a correctly signed body again later (replay)
+  - change the body after signing

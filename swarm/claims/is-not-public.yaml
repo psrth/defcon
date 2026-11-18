@@ -1,0 +1,4 @@
+kind: is not public
+applies_to: a bucket, a database, a dashboard, a repository or any resource that can be exposed by a setting
+statement: "<the resource> is not readable by the public"
+ttl: 7d
