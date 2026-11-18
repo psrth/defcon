@@ -2,9 +2,10 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import local from "../infra/extend/local.ts";
-import { bindAddress, gvisor, selfTest } from "../infra/sandbox.ts";
+import { type Adapter, bindAddress, gvisor, selfTest } from "../infra/sandbox.ts";
 import * as actions from "./actions.ts";
 import * as agents from "./agents.ts";
+import * as capacity from "./capacity.ts";
 import { load, secret } from "./config.ts";
 import * as dashboard from "./dashboard.ts";
 import * as events from "./events.ts";
@@ -31,6 +32,7 @@ const h: agents.Harness = {
   targets: resolve(root, config.targets),
   url: `http://${host}:${PORTS.api}`,
   adapters: [],
+  starved: { ids: new Set(), since: null, last: Date.now() },
   tools: [],
   executors: new Map(),
   waiting: new Map(),
@@ -58,6 +60,9 @@ if (await gvisor()) {
   await selfTest(adapter);
   h.adapters.push(adapter);
   console.log("harness : sandbox self-test passed (Docker with gVisor)");
+  // Adapters for more machines. They are loaded now and used only once extend_capacity is allowed.
+  const more = config.sandbox.extend.map(async (e) => (await import(join(root, "harness/infra/extend", `${e.use}.ts`))).default({ ...e, ports: PORTS }) as Adapter);
+  capacity.init(h, await Promise.all(more));
 } else {
   console.log("harness : gVisor is not registered with Docker. Workers will only read. Nothing from a target will be run, and every adversarial check stays unchecked.");
 }

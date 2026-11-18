@@ -31,6 +31,7 @@ export type Harness = {
   targets: string; // the folder that is in scope
   url: string; // where agents on this machine reach the harness
   adapters: Adapter[]; // empty when there is no safe sandbox: workers then only read
+  starved: { ids: Set<string>; since: number | null; last: number }; // workers waiting because every sandbox is busy
   tools: Tool[];
   executors: Map<string, (args: any) => Promise<string>>; // what carries out an action once it is allowed
   waiting: Map<string, (report: string) => void>;
@@ -39,6 +40,7 @@ export type Harness = {
 };
 
 const LIFETIME = 30 * 60_000;
+let placing: Promise<unknown> = Promise.resolve();
 
 export function init(db: Database) {
   db.exec(`create table if not exists agents (
@@ -117,13 +119,24 @@ export async function start(
     const done = new Promise<string>((resolve) => h.waiting.set(id, resolve));
     let alive: () => Promise<boolean>;
     if (sandboxed) {
-      let adapter: Adapter | undefined;
-      while (!adapter) {
-        for (const a of h.adapters) if ((await a.capacity()) > 0) { adapter = a; break; }
-        if (!adapter) await Bun.sleep(2000);
+      const job = { id, env: { TOKEN: token }, targets: want.permissions.targets.map((t) => ({ from: join(h.targets, t), to: `/targets/${t}` })) };
+      // One worker is placed at a time, so two cannot take the same last free sandbox.
+      const place = () => {
+        const placed = placing.then(async () => {
+          for (const a of h.adapters) if ((await a.capacity()) > 0) return a.start(job).then(() => a);
+        });
+        placing = placed.catch(() => {});
+        return placed;
+      };
+      let found = await place();
+      while (!found) {
+        h.starved.ids.add(id);
+        h.starved.since ??= Date.now();
+        await Bun.sleep(2000);
+        found = await place();
       }
-      const targets = want.permissions.targets.map((t) => ({ from: join(h.targets, t), to: `/targets/${t}` }));
-      await adapter.start({ id, env: { TOKEN: token }, targets });
+      const adapter = found;
+      if (h.starved.ids.delete(id) && !h.starved.ids.size) h.starved = { ids: h.starved.ids, since: null, last: Date.now() };
       alive = async () => (await adapter.status(id)) === "running";
       stop = () => void adapter.stop(id);
     } else {
