@@ -8,6 +8,7 @@ export type Config = {
   sandbox: { provider: "docker"; max_agents: number; max_sandboxes: number; extend: { use: string; max_agents: number }[] };
   spend: { monthly_usd: number };
   targets: string;
+  discover_every?: string; // how often the discovery waves run again, e.g. 7d
   actions: Record<string, Mode>;
 };
 

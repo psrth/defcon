@@ -14,6 +14,7 @@ spend:
   monthly_usd: 100                # the swarm stops when this is spent
 
 targets: targets/                 # everything in here is in scope
+discover_every: 7d                # how often the discovery waves run again
 
 actions:                          # shadow -> approval -> automatic, or never
   comment_on_pull_request: shadow
