@@ -41,7 +41,14 @@ async function shell(command: string): Promise<string> {
 
 let report: string;
 try {
-  const me = await harness<{ model: string; prompt: string; task: string }>("/me");
+  const me = await harness<{ role: string; model: string; prompt: string; task: string }>("/me");
+  // A saved test: write its files, run its command, report what happened. No model is involved.
+  if (me.role === "test" && SANDBOX) {
+    const test = JSON.parse(me.task) as { files: { path: string; content: string }[]; command: string };
+    for (const f of test.files) await Bun.write(`/work/${f.path}`, f.content);
+    await harness("/done", { report: await shell(test.command) });
+    process.exit(0);
+  }
   const tools = await harness<{ name: string; description: string; parameters: object }[]>("/tools");
 
   // Model calls go to the harness, which holds the provider key. The token is all this agent has.

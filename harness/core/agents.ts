@@ -7,7 +7,8 @@ import type { Config } from "./config.ts";
 import { spentBy } from "./spend.ts";
 import type { Tool } from "./tools.ts";
 
-export type Role = "leader" | "coordinator" | "worker";
+// "test" is not an agent with a model: it is a saved test, re-run as plain code in a sandbox.
+export type Role = "leader" | "coordinator" | "worker" | "test";
 export type Permissions = { tools: string[]; targets: string[]; actions: string[]; budget: number };
 export type Agent = {
   id: string;
@@ -103,7 +104,8 @@ export async function start(
   if (parent) narrow(h.db, parent, want.permissions);
   const id = `${want.role}-${crypto.randomUUID().slice(0, 8)}`;
   const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
-  const sandboxed = want.role === "worker" && h.adapters.length > 0;
+  const sandboxed = (want.role === "worker" || want.role === "test") && h.adapters.length > 0;
+  if (want.role === "test" && !sandboxed) throw new Error("a saved test only runs in a sandbox");
   h.db.run("insert into agents (id, token, parent, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
     id, token, parent?.id ?? null, want.role, want.model, want.prompt, want.task, JSON.stringify(want.permissions), sandboxed ? 1 : 0,
   ]);

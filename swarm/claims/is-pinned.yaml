@@ -1,0 +1,4 @@
+kind: is pinned
+applies_to: a dependency, a base image, or a CI action
+statement: "<the dependency> is pinned to an exact version"
+ttl: 7d

@@ -1,0 +1,13 @@
+kind: cannot be injected
+applies_to: an endpoint or job that passes input to a query, a shell, a template or a file path
+statement: "<the endpoint> cannot be used for <SQL | command | template | path> injection"
+ttl: 30d
+inputs:
+  - "' OR '1'='1"
+  - "'; SELECT pg_sleep(0)--"
+  - "\" OR \"\"=\""
+  - "1 UNION SELECT NULL--"
+  - "$(id)"
+  - "; id"
+  - "{{7*7}}"
+  - "../../../../etc/hostname"

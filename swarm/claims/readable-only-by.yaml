@@ -1,0 +1,4 @@
+kind: readable only by
+applies_to: a data store that holds data worth protecting (a bucket, a table, a file share, a queue)
+statement: "<the store> is readable only by <who should read it>"
+ttl: 30d

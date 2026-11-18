@@ -1,0 +1,4 @@
+kind: reachable only from
+applies_to: an entry point (a route, an admin page, a port, a queue, an internal tool)
+statement: "<the entry point> is reachable only from <where it should be>"
+ttl: 30d

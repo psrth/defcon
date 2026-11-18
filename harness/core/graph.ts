@@ -225,6 +225,20 @@ export function invalidate(db: Database, paths: string[], reason: string): strin
   return ids;
 }
 
+// The claims that need a check: marked unchecked, past their TTL, or never checked with nothing under them.
+export function unchecked(db: Database, now = seconds()): string[] {
+  return db
+    .query<{ id: string }, [number, number]>(
+      `select id from claims c
+       where base = 0 and (accepted_until is null or accepted_until <= ?1) and (
+         state = 'unchecked'
+         or (state = 'true' and ttl is not null and checked_at + ttl < ?2)
+         or (state is null and not exists (select 1 from links where parent = c.id)))`,
+    )
+    .all(now, now)
+    .map((r) => r.id);
+}
+
 // A named person chooses to live with a false claim until a date.
 export function accept(db: Database, id: string, by: string, until: number, now = seconds()) {
   if (state(db, id, now) !== "false") throw new Error(`only a false claim can be accepted: ${id}`);

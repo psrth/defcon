@@ -1,0 +1,4 @@
+kind: stored only in
+applies_to: a secret (an API key, a password, a signing key, a token)
+statement: "<the secret> is stored only in <where it should live>"
+ttl: 30d
