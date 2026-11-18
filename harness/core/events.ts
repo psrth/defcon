@@ -38,12 +38,14 @@ export async function run(h: Harness, discoverEvery: number) {
   const handle = (event: Event) => {
     if (event.discover) h.db.run("insert into discoveries (at) values (?)", [Math.floor(Date.now() / 1000)]);
     return react(h, event).then(() => {
+      // Discovery counts only once the swarm has added a claim of its own.
+      if (h.db.query("select 1 from claims where origin = 'swarm' and base = 0 and id != ?").get(graph.TOP)) graph.discovered(h.db);
       known = new Set(graph.unchecked(h.db));
       console.log(`top     : Our systems are secure - ${JSON.stringify(graph.summary(h.db))}`);
     });
   };
 
-  const fresh = h.db.query<{ n: number }, []>("select count(*) n from claims").get()!.n === 1;
+  const fresh = !h.db.query("select 1 from discoveries").get();
   console.log(`event   : ${fresh ? "first start" : "defcon started"}`);
   handle({ what: fresh ? "first start" : "defcon started", discover: fresh });
 

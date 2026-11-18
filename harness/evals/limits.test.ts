@@ -24,6 +24,7 @@ await symlink(join(dir, "targets/other"), join(dir, "targets/app/src/link"));
 
 function harness(modes: Record<string, string> = {}) {
   const db = graph.open(":memory:");
+  graph.discovered(db);
   const h = {
     db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(), free: 4, queue: [],
     starved: { ids: new Set<string>(), since: null, last: 0 },
@@ -45,6 +46,14 @@ describe("state moves upward by rule", () => {
   const db = graph.open(":memory:");
   const add = (subject: string, parent = graph.TOP, more = {}) => graph.addClaim(db, { subject, kind: "k", statement: subject, parent, ...more });
   const a = add("a"), b = add("b");
+  test("before discovery the top claim is unchecked, even with nothing false under it", () => {
+    const fresh = graph.open(":memory:");
+    graph.addClaim(fresh, { subject: "aws", kind: "enforces policies", statement: "s", parent: graph.TOP, base: true });
+    expect(graph.state(fresh, graph.TOP)).toBe("unchecked");
+    graph.discovered(fresh);
+    expect(graph.state(fresh, graph.TOP)).toBe("true");
+  });
+  graph.discovered(db);
   test("an unchecked claim is a hole", () => expect(graph.state(db, graph.TOP)).toBe("unchecked"));
   test("an argument alone is not enough", () => expect(graph.settle(db, a, { model: "m", argument: "x" })).toBe("unchecked"));
   test("an argument that survived an attempt is true", () => expect(graph.settle(db, a, { model: "m", argument: "x", attempt: "y" })).toBe("true"));
