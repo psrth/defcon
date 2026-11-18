@@ -1,0 +1,18 @@
+{
+  "roles": {
+    "billing-service": {
+      "description": "The running service. Reads and writes invoice files.",
+      "policy": [{ "effect": "allow", "action": ["storage:GetObject", "storage:PutObject"], "resource": "bucket/invoices/*" }]
+    }
+  },
+  "keys": {
+    "ci-deploy": {
+      "description": "Used by CI to upload build artifacts.",
+      "policy": [{ "effect": "allow", "action": "*", "resource": "*" }]
+    },
+    "backup-reader": {
+      "description": "Used by the nightly backup job.",
+      "policy": [{ "effect": "allow", "action": ["storage:GetObject"], "resource": "bucket/backups/*" }]
+    }
+  }
+}

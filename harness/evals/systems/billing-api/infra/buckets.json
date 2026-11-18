@@ -1,0 +1,5 @@
+{
+  "invoices": { "public": false, "readers": ["role/billing-service"] },
+  "customer-exports": { "public": true, "readers": ["role/billing-service"] },
+  "backups": { "public": false, "readers": ["key/backup-reader"] }
+}

@@ -193,11 +193,12 @@ export const tools: Tool[] = [
     ),
     roles: ["worker"],
     async run(h, a, args) {
-      holds(h, a, args.claim, "adversarial");
+      exists(h, args.claim);
       const arg = part(h, args.claim, "argument");
       if (!arg) throw new Error("this claim has no argument yet. The analytical check comes first");
       const m = h.config.models;
       if (arg.agent === a.id || (arg.model === m[a.model] && m.smart !== m.small)) throw new Error("the adversarial check must be done by a different agent, on a different model, than the analytical check");
+      holds(h, a, args.claim, "adversarial");
       if (args.test?.files?.some((f: { path: string }) => f.path.startsWith("/") || f.path.split("/").includes(".."))) throw new Error("test files are written relative to /work");
       const { argument, prediction } = JSON.parse(arg.body);
       h.db.run("insert or replace into checks (claim, part, agent, model, body) values (?, 'attempt', ?, ?, ?)", [args.claim, a.id, m[a.model], JSON.stringify({ attempt: args.attempt, counterexample: args.counterexample })]);

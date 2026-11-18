@@ -4,7 +4,8 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "start": "bun harness/core/main.ts"
+    "start": "bun harness/core/main.ts",
+    "test": "bun test harness/evals"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
