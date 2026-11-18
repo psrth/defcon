@@ -59,11 +59,18 @@ export function open(path = "data/defcon.db") {
       evidence text not null
     );
   `);
+  // Nothing is assumed safe at the start: the top claim is held unchecked until discovery has run.
   db.run(
-    "insert or ignore into claims (id, subject, kind, statement, origin) values (?, 'our systems', 'are secure', 'Our systems are secure', 'swarm')",
+    `insert or ignore into claims (id, subject, kind, statement, origin, state, reason)
+     values (?, 'our systems', 'are secure', 'Our systems are secure', 'swarm', 'unchecked', 'discovery has not run yet')`,
     [TOP],
   );
   return db;
+}
+
+// Called once discovery has put claims under the top claim. From then on its state comes from them.
+export function discovered(db: Database) {
+  db.run("update claims set state = null, reason = null where id = ? and reason = 'discovery has not run yet'", [TOP]);
 }
 
 // Every claim above this one. Reading upward from a false claim gives the attack path.
