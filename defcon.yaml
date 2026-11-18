@@ -5,12 +5,14 @@ models:
   small: deepseek/deepseek-v4-flash
 
 sandbox:
-  provider: docker                # the local default, or a remote sandbox provider
+  provider: docker                # local Docker, with gVisor as the runtime
   max_agents: 8                   # how many agents run at once
+  extend: []                      # adapters for more machines, tried in order
 
 targets: targets/                 # everything in here is in scope
 
 actions:                          # shadow -> approval -> automatic, or never
   comment_on_pull_request: shadow
   revoke_key: shadow
+  extend_capacity: shadow
   delete_resource: never

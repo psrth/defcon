@@ -15,7 +15,8 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 | `swarm/claims/` | Kinds of claim, default TTLs, test inputs | Yes |
 | `connect/events/` | Incoming streams, and the filters on top | Yes |
 | `connect/mcp/` | Tools, and which agents may use them | Yes |
-| `harness/` | The code that runs the swarm | Rarely |
+| `harness/infra/extend/` | Adapters that start workers on other machines | Yes |
+| `harness/` | The rest of the code that runs the swarm | Rarely |
 | `data/` | What a running defcon produces | Read only |
 | `setup/` | First-time setup instructions | No |
 
@@ -27,6 +28,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 - **Change how often something is re-checked.** Change the TTL on its claim type in `swarm/claims/`.
 - **Add an event stream.** Add it in `connect/events/`, with the filter that says which claims it affects.
 - **Give agents a new tool.** Add the MCP server in `connect/mcp/`, and say which agents may use it.
+- **Run workers on more machines.** Add one adapter file in `harness/infra/extend/` that implements `capacity`, `start`, `status` and `stop`, then list it under `sandbox.extend` in `defcon.yaml`. The adapter must give a worker isolation at least as strong as gVisor, a network that reaches only the harness, and limits with cleanup. The harness tests this before it uses the adapter.
 - **Let defcon act without asking.** Move a kind of action from `shadow` to `approval` to `automatic` in `defcon.yaml`. Do this only when a person asks for it.
 
 ## Rules

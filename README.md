@@ -203,6 +203,7 @@ defcon/
   harness/           The code that runs it             <- rarely edited
     core/            Swarm runtime: graph, permissions, credentials, traces, dashboard
     infra/           Sandboxes and deployment
+      extend/        Where extra workers run. One adapter per place    <- customize
     evals/           Test systems with planted flaws, and tests of defcon's own limits
 
   data/              What a running defcon produces. Not committed
@@ -244,22 +245,32 @@ models:
   small: deepseek/deepseek-v4-flash
 
 sandbox:
-  provider: docker                # the local default, or a remote sandbox provider
+  provider: docker                # local Docker, with gVisor as the runtime
   max_agents: 8                   # how many agents run at once
+  extend: []                      # adapters for more machines, tried in order
 
 targets: targets/                 # everything in here is in scope
 
 actions:                          # shadow -> approval -> automatic, or never
   comment_on_pull_request: shadow
   revoke_key: shadow
+  extend_capacity: shadow
   delete_resource: never
 ```
 
 - **Models**: drop in any key and it works. The file names a base URL, where the token lives, one smart model and one small model.
-- **Sandboxes**: every worker runs in one. Docker is the local default, and a remote provider can be named instead. A worker that needs to run a target for an adversarial check starts it inside its own sandbox.
+- **Sandboxes**: every worker runs in one: a local Docker container with gVisor as the runtime. A worker that needs to run a target for an adversarial check starts it inside its own sandbox.
 - If a model refuses a piece of adversarial work, the claim stays unchecked, with the refusal as the reason.
 
 More can be added later, and none of it is required: a running copy of your system, MCP servers for your code host and cloud, more event streams.
+
+#### Deploying
+
+- Defcon runs on one Linux machine with Docker and gVisor. gVisor needs no hardware virtualization, so an ordinary cloud instance works.
+- Clone your fork there and run `bun start` under a process supervisor, so that it restarts if it stops.
+- `data/defcon.db` is the one file to back up.
+- The dashboard listens on localhost. Reach it through an SSH tunnel or a private network.
+- Event streams are pulled by the harness. With every worker on the same machine, it needs no open inbound ports.
 
 ## An example
 
@@ -322,12 +333,12 @@ top     : Our systems are secure - true
 
 ## Customization
 
-The repo is customization first. One file, `AGENTS.md`, explains how to change anything, and it is written so that your coding agent can do it for you.
+The repo is customization first. One file, `AGENTS.md`, explains how to change anything, and it is written so that your coding agent can do it for you. Your changes live in `swarm/`, `connect/`, `harness/infra/extend/` and `defcon.yaml`, apart from the rest of `harness/`, so pulling a new version of defcon rarely conflicts.
 
 | You want to change | Edit |
 |---|---|
 | Which LLM each role uses | `defcon.yaml` |
-| Where sandboxes run, and how many agents run at once | `defcon.yaml` |
+| How many agents run at once | `defcon.yaml` |
 | Which actions are in shadow mode, need approval, or run automatically | `defcon.yaml` |
 | What is protected | `targets/` |
 | How the leader, coordinators and workers behave | `swarm/prompts/` |
@@ -336,10 +347,41 @@ The repo is customization first. One file, `AGENTS.md`, explains how to change a
 | Refresh cadences: how long a claim stays true | `swarm/claims/` |
 | Input event streams | `connect/events/` |
 | The tools agents can use | `connect/mcp/` |
+| Where extra workers run | `harness/infra/extend/` |
 
 E.g. to make defcon care about a new kind of thing, say "every webhook checks its signature", you add one claim type. The next wave attaches that claim to every webhook it finds.
 
 E.g. to check "no suspicious activity" every 5 minutes instead of every 20, you change one TTL.
+
+#### More machines
+
+Defcon starts on one machine. `harness/infra/extend/` is where it grows.
+
+- An **adapter** is one file that can start a worker somewhere else: a virtual machine, a container platform, a hosted sandbox service. It implements four calls: `capacity`, `start`, `status` and `stop`.
+- Defcon ships one adapter, `local.ts`: Docker with gVisor on this machine. You add the others.
+  E.g. you write `cloud-run.ts`, list it in `defcon.yaml`, and extra workers start there.
+- Every adapter must give a worker the same three things: isolation at least as strong as gVisor, a network that reaches only the harness, and limits with cleanup.
+- The harness tests an adapter before it uses it. It starts a harmless worker that tries to reach a forbidden address and to exceed its limits. Both must fail.
+- A worker on another platform receives a copy of the target it is checking.
+- The harness must be reachable from wherever workers run, over TLS.
+
+```yaml
+sandbox:
+  provider: docker
+  max_agents: 8
+  extend:
+    - use: cloud-run              # harness/infra/extend/cloud-run.ts
+      max_agents: 40
+```
+
+How the harness decides that it needs more:
+
+- The graph carries a claim about defcon itself: "every claim is re-checked within its TTL".
+- When high-risk claims miss their TTLs because every sandbox is busy and the machine is full, that claim becomes false. A rate limit or a spent budget does not count, because more machines would not help.
+- `extend_capacity` is a kind of action like any other, and it starts in shadow mode.
+  E.g. with `extend_capacity: approval`, a request appears in the dashboard. You approve, workers start through the next adapter in the list, and when the queue stays short they are stopped.
+
+Agents on different machines never talk to each other. Wherever a worker runs, it talks only to the harness.
 
 ## Maintenance
 
@@ -392,4 +434,4 @@ TypeScript on Bun. SQLite for the graph. Pi's core packages for the agent loop. 
 
 #### Open items
 
-- Which remote sandbox providers are supported first, besides local Docker. [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) is one to look at.
+None. One assumption is untested: that gVisor runs under Docker on macOS.

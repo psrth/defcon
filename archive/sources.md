@@ -12,7 +12,7 @@ Everything looked at while designing defcon. The landscape survey itself is in [
 
 - [Pi](https://pi.dev/) and its [repository](https://github.com/earendil-works/pi): chosen for the agent loop (core packages only)
 - [Vercel eve](https://vercel.com/blog/introducing-eve): considered, not chosen
-- [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox): not yet examined
+- [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox): examined, not chosen. Sandboxes are local Docker with gVisor
 
 ## Vendor products
 
