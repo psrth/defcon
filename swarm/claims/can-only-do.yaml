@@ -1,0 +1,4 @@
+kind: can only do
+applies_to: a credential, key, token, role or service account
+statement: "<the credential> can only <what it is for>"
+ttl: 30d

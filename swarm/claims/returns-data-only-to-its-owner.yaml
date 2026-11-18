@@ -1,0 +1,9 @@
+kind: returns data only to its owner
+applies_to: an endpoint that returns or changes data belonging to one user or one tenant
+statement: "<the endpoint> returns <the data> only to its owner"
+ttl: 30d
+inputs:
+  - as user A, request an id that belongs to user B
+  - request the same data through every other route that returns it (list, search, export, download)
+  - change the tenant or account id in the path, the query, the body and the headers
+  - replay the request with no session, and with an expired session

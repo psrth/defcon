@@ -70,12 +70,12 @@ export const tools: Tool[] = [
         model: { type: "string", enum: ["smart", "small"], description: "smart where reasoning is needed, small everywhere else" },
         skill: text("the name of a skill in swarm/skills that says how to do this kind of work"),
         task: text("exactly what this agent should do"),
-        tools: list("the tools it may use"),
-        targets: list("the paths under targets/ it may see"),
-        actions: list("the kinds of action it may ask for"),
+        tools: list("the tools it may use. Leave out to pass on all of yours"),
+        targets: list("the paths under targets/ it may see. Leave out to pass on all of yours"),
+        actions: list("the kinds of action it may ask for. Leave out for none"),
         budget: { type: "number", description: "the most it may spend, in US dollars" },
       },
-      ["role", "model", "task", "tools", "targets", "actions", "budget"],
+      ["role", "model", "task", "budget"],
     ),
     roles: ["leader", "coordinator", "worker"],
     async run(h, a, args) {
@@ -87,7 +87,7 @@ export const tools: Tool[] = [
         model: args.model,
         prompt: await prompt(h, args.role, args.skill),
         task: String(args.task),
-        permissions: { tools: args.tools ?? [], targets: args.targets ?? [], actions: args.actions ?? [], budget: Number(args.budget) },
+        permissions: { tools: args.tools ?? a.permissions.tools, targets: args.targets ?? a.permissions.targets, actions: args.actions ?? [], budget: Number(args.budget) },
       };
       // While this agent waits for its child it does not hold a place, so a deep tree cannot block itself.
       release(h);

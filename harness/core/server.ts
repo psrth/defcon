@@ -21,6 +21,7 @@ export function serve(h: Harness, hostname: string, port: number) {
       if (!a || a.status !== "running") return json({ error: "unknown agent" }, 401);
 
       if (path === "/me") return json({ id: a.id, role: a.role, model: a.model, prompt: a.prompt, task: a.task, sandbox: !!a.sandboxed });
+      if (a.role === "test" && path !== "/done") return json({ error: "a saved test has no tools and no model" }, 403);
       if (path === "/tools") return json(allowed(h, a).map(({ name, description, parameters }) => ({ name, description, parameters })));
       if (path === "/tool") {
         const { name, arguments: args } = (await req.json()) as { name: string; arguments: unknown };
