@@ -44,7 +44,10 @@ async function run(h: Harness, id: number, by: string | null): Promise<string> {
     return result;
   };
   try {
-    return finish("done", await h.executors.get(row.tool)!(JSON.parse(row.args)));
+    const result = finish("done", await h.executors.get(row.tool)!(JSON.parse(row.args)));
+    // Fixed means the checks pass again, so every false claim is re-checked after an action.
+    h.db.run("update claims set state = 'unchecked', reason = ? where state = 'false'", [`re-check after the action ${row.action} (#${id})`]);
+    return result;
   } catch (e) {
     finish("failed", (e as Error).message);
     throw e;
