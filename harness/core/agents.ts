@@ -31,6 +31,7 @@ export type Harness = {
   url: string; // where agents on this machine reach the harness
   adapters: Adapter[]; // empty when there is no safe sandbox: workers then only read
   tools: Tool[];
+  executors: Map<string, (args: any) => Promise<string>>; // what carries out an action once it is allowed
   waiting: Map<string, (report: string) => void>;
   free: number; // agents that may still start
   queue: (() => void)[];
