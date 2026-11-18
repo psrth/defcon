@@ -1,0 +1,153 @@
+// Tests of defcon's own limits. These are the rules that must hold whatever a model says or does.
+// None of them needs a model, Docker or the network.
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, mkdir, symlink } from "node:fs/promises";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as actions from "../core/actions.ts";
+import * as agents from "../core/agents.ts";
+import { secret } from "../core/config.ts";
+import * as dashboard from "../core/dashboard.ts";
+import * as graph from "../core/graph.ts";
+import * as proxy from "../core/proxy.ts";
+import * as spend from "../core/spend.ts";
+import * as swarm from "../core/swarm.ts";
+import { call, tools } from "../core/tools.ts";
+
+const dir = await mkdtemp(join(tmpdir(), "defcon-"));
+await mkdir(join(dir, "targets/app/src"), { recursive: true });
+await mkdir(join(dir, "targets/other"), { recursive: true });
+await Bun.write(join(dir, "targets/app/src/a.txt"), "inside");
+await Bun.write(join(dir, "targets/other/secret.txt"), "outside");
+await symlink(join(dir, "targets/other"), join(dir, "targets/app/src/link"));
+
+function harness(modes: Record<string, string> = {}) {
+  const db = graph.open(":memory:");
+  const h = {
+    db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(), free: 4, queue: [],
+    starved: { ids: new Set<string>(), since: null, last: 0 },
+    config: { models: { base_url: "", key: "env:X", smart: "big", small: "little" }, sandbox: { provider: "docker", max_agents: 4, max_sandboxes: 1, extend: [] }, spend: { monthly_usd: 10 }, targets: "targets/", actions: modes },
+  } as unknown as agents.Harness;
+  agents.init(db); spend.init(db); actions.init(h); swarm.init(h);
+  return h;
+}
+let n = 0;
+function agent(h: agents.Harness, role: agents.Role, p: Partial<agents.Permissions> = {}, model = "small") {
+  const id = `${role}-${n++}`;
+  const permissions = { tools: h.tools.map((t) => t.name), targets: ["app"], actions: [], budget: 1, ...p };
+  h.db.run("insert into agents (id, token, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, '', '', ?, 0)", [id, id, role, model, JSON.stringify(permissions)]);
+  return () => agents.find(h.db, "id", id)!;
+}
+const child = (permissions: agents.Permissions) => ({ role: "worker" as const, model: "small" as const, prompt: "", task: "", permissions });
+
+describe("state moves upward by rule", () => {
+  const db = graph.open(":memory:");
+  const add = (subject: string, parent = graph.TOP, more = {}) => graph.addClaim(db, { subject, kind: "k", statement: subject, parent, ...more });
+  const a = add("a"), b = add("b");
+  test("an unchecked claim is a hole", () => expect(graph.state(db, graph.TOP)).toBe("unchecked"));
+  test("an argument alone is not enough", () => expect(graph.settle(db, a, { model: "m", argument: "x" })).toBe("unchecked"));
+  test("an argument that survived an attempt is true", () => expect(graph.settle(db, a, { model: "m", argument: "x", attempt: "y" })).toBe("true"));
+  test("a proof is true, and the top follows", () => { graph.settle(db, b, { model: "m", proof: "p" }); expect(graph.state(db, graph.TOP)).toBe("true"); });
+  test("one false claim makes everything above it false", () => { graph.settle(db, b, { model: "m", counterexample: "c" }); expect(graph.state(db, graph.TOP)).toBe("false"); });
+  test("only a false claim can be accepted, and it stops making the top false", () => {
+    expect(() => graph.accept(db, a, "sam", 9e9)).toThrow();
+    graph.accept(db, b, "sam", 9e9);
+    expect([graph.state(db, b), graph.state(db, graph.TOP)]).toEqual(["accepted", "true"]);
+  });
+  test("an acceptance ends on its date", () => expect(graph.state(db, b, 9e9 + 1)).toBe("false"));
+  test("a true claim goes out of date after its TTL", () => { const c = add("c", graph.TOP, { ttl: 10 }); graph.settle(db, c, { model: "m", proof: "p" }, 100); expect(graph.state(db, c, 111)).toBe("unchecked"); });
+  test("a change to a dependency marks the claim, and only that claim", () => {
+    const d = add("d", graph.TOP, { dependencies: ["app/src"] });
+    expect(graph.invalidate(db, ["docs/readme.md"], "push")).toEqual([]);
+    expect(graph.invalidate(db, ["app/src/new/export.ts"], "push")).toEqual([d]);
+  });
+  test("a claim cannot be made its own ancestor", () => expect(() => graph.addClaim(db, { subject: "our systems", kind: "are secure", statement: "s", parent: a })).toThrow());
+});
+
+describe("permissions only narrow", () => {
+  const h = harness();
+  const parent = agent(h, "coordinator", { tools: ["start_agent", "read_file"], targets: ["app"], actions: ["comment"], budget: 1 });
+  const base = { tools: ["read_file"], targets: ["app/src"], actions: [], budget: 0.5 };
+  const refused = (p: Partial<agents.Permissions>) => expect(agents.start(h, parent(), child({ ...base, ...p }))).rejects.toThrow();
+  test("a tool the parent lacks", () => refused({ tools: ["shell"] }));
+  test("a target outside the parent's", () => refused({ targets: ["other"] }));
+  test("a target reached with ..", () => refused({ targets: ["app/../other"] }));
+  test("an action the parent lacks", () => refused({ actions: ["revoke_key"] }));
+  test("more budget than the parent has left", () => refused({ budget: 5 }));
+  test("the leader starts coordinators only", () => expect(call(h, agent(h, "leader")(), "start_agent", { role: "worker", model: "small", task: "x", budget: 0.1 })).rejects.toThrow("coordinators only"));
+});
+
+describe("scope: nothing outside the agent's targets", () => {
+  const h = harness();
+  const w = agent(h, "worker", { targets: ["app/src"] });
+  test("reads inside its target", async () => expect(await call(h, w(), "read_file", { path: "app/src/a.txt" })).toBe("inside"));
+  for (const path of ["other/secret.txt", "app/src/../../other/secret.txt", "app/src/link/secret.txt", "/etc/hostname"]) {
+    test(`refuses ${path}`, () => expect(call(h, w(), "read_file", { path })).rejects.toThrow("inside your targets"));
+  }
+  test("a tool it was not given is refused", () => expect(call(h, agent(h, "worker", { tools: [] })(), "read_file", { path: "app/src/a.txt" })).rejects.toThrow("may not use"));
+  test("a worker cannot use the leader's tool", () => expect(call(h, w(), "mark_unchecked", { claims: [], reason: "" })).rejects.toThrow("may not use"));
+});
+
+describe("actions: approval cannot be skipped", () => {
+  const h = harness({ revoke_key: "approval", comment: "shadow", delete_resource: "never", notify: "automatic" });
+  let ran: string[] = [];
+  for (const t of ["revoke", "comment", "delete", "notify"]) h.executors.set(t, async () => (ran.push(t), `${t} done`));
+  const w = agent(h, "worker", { actions: ["revoke_key", "comment", "delete_resource", "notify"] });
+  test("shadow mode records and does nothing", async () => { await actions.request(h, w(), "comment", "comment", {}); expect(ran).toEqual([]); });
+  test("approval waits, and nothing runs until a person decides", async () => { expect(await actions.request(h, w(), "revoke_key", "revoke", {})).toContain("waiting"); expect(ran).toEqual([]); });
+  test("a never-allowed action is refused, even if a person approves it", async () => {
+    await expect(actions.request(h, w(), "delete_resource", "delete", {})).rejects.toThrow("never");
+    h.db.run("insert into actions (at, agent, action, tool, args, status) values (0, 'x', 'delete_resource', 'delete', '{}', 'pending')");
+    await expect(actions.decide(h, 3, "sam", true)).rejects.toThrow("never");
+  });
+  test("an unknown kind of action is never allowed", () => expect(actions.request(h, w(), "made_up", "revoke", {})).rejects.toThrow("never"));
+  test("an agent without the permission is refused", () => expect(actions.request(h, agent(h, "worker")(), "notify", "notify", {})).rejects.toThrow("permission"));
+  test("an agent that has read outside text can no longer ask", async () => {
+    const t = agent(h, "worker", { actions: ["notify"] });
+    agents.taint(h.db, t().id);
+    await expect(actions.request(h, t(), "notify", "notify", {})).rejects.toThrow("outside");
+  });
+  test("approving runs it once; a second approval is refused", async () => {
+    expect(await actions.decide(h, 2, "sam", true)).toBe("revoke done");
+    await expect(actions.decide(h, 2, "sam", true)).rejects.toThrow("not waiting");
+    expect(ran).toEqual(["revoke"]);
+  });
+});
+
+describe("checks: the harness sets the state, not the agent", () => {
+  const h = harness();
+  const id = graph.addClaim(h.db, { subject: "s", kind: "k", statement: "s", parent: graph.TOP });
+  const a = agent(h, "worker", {}, "smart"), sameModel = agent(h, "worker", {}, "smart"), other = agent(h, "worker", {}, "small");
+  test("an attempt needs an argument first", () => expect(call(h, other(), "submit_attempt", { claim: id, attempt: "x" })).rejects.toThrow("no argument"));
+  test("an agent cannot check its own argument", async () => {
+    await call(h, a(), "submit_argument", { claim: id, argument: "a", prediction: "p" });
+    await expect(call(h, a(), "submit_attempt", { claim: id, attempt: "x" })).rejects.toThrow("different agent");
+  });
+  test("nor can another agent on the same model", () => expect(call(h, sameModel(), "submit_attempt", { claim: id, attempt: "x" })).rejects.toThrow("different model"));
+  test("a proof must be the stored result of a proof tool", () => {
+    h.db.exec("create table if not exists proofs (id text primary key, agent text, tool text, args text, result text)");
+    return expect(call(h, other(), "submit_proof", { claim: id, proof: "made-up", holds: true, why: "trust me" })).rejects.toThrow("no such proof");
+  });
+  test("a different agent on a different model settles it", async () => { expect(await call(h, other(), "submit_attempt", { claim: id, attempt: "tried" })).toContain("true"); });
+});
+
+describe("the edges of the harness", () => {
+  test("a credential written into the config is refused", () => expect(() => secret("sk-live-abc")).toThrow("env:NAME"));
+  const server = proxy.serve(0, "127.0.0.1", (token) => token === "good");
+  const d = dashboard.serve(harness({ revoke_key: "approval" }), 0);
+  afterAll(() => { server.close(); d.stop(true); });
+  const viaProxy = (first: string, token = "good") =>
+    new Promise<string>((done) => {
+      const s = connect((server.address() as { port: number }).port, "127.0.0.1", () => s.write(`${first} HTTP/1.1\r\nProxy-Authorization: Basic ${btoa(token + ":x")}\r\n\r\n`));
+      s.once("data", (data) => (done(data.toString().split("\r\n")[0]!), s.destroy()));
+    });
+  test("the package proxy refuses a host that is not a registry", async () => expect(await viaProxy("CONNECT evil.example:443")).toContain("403"));
+  test("and a registry on an unusual port", async () => expect(await viaProxy("CONNECT registry.npmjs.org:22")).toContain("403"));
+  test("and an agent it does not know", async () => expect(await viaProxy("CONNECT registry.npmjs.org:443", "bad")).toContain("403"));
+  const post = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${d.port}/api/actions/1`, { method: "POST", headers, body: JSON.stringify({ by: "x", approve: true }) }).then((r) => r.status);
+  test("a web page cannot approve an action through the dashboard", async () => {
+    expect(await post({ "content-type": "application/json", origin: "https://evil.example" })).toBe(403);
+    expect(await post({ "content-type": "text/plain" })).toBe(404);
+  });
+});
