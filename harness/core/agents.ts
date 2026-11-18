@@ -33,6 +33,7 @@ export type Harness = {
   adapters: Adapter[]; // empty when there is no safe sandbox: workers then only read
   starved: { ids: Set<string>; since: number | null; last: number }; // workers waiting because every sandbox is busy
   tools: Tool[];
+  context?: (targets: string[]) => string; // what earlier agents recorded about these targets, added to a new agent's prompt
   executors: Map<string, (args: any) => Promise<string>>; // what carries out an action once it is allowed
   waiting: Map<string, (report: string) => void>;
   free: number; // agents that may still start

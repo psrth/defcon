@@ -1,0 +1,9 @@
+kind: requires authentication
+applies_to: an entry point that is not meant for the public (an API route, an admin or internal page, a metrics or debug endpoint, a queue consumer)
+statement: "<the entry point> answers only a signed-in caller"
+ttl: 30d
+inputs:
+  - call it with no credentials at all
+  - call it with an empty, malformed and expired token
+  - reach it through another host name, port, path prefix or API version
+  - ask for it with a different method (HEAD, OPTIONS, POST instead of GET)

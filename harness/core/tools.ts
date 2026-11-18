@@ -82,12 +82,13 @@ export const tools: Tool[] = [
       if (a.role === "leader" && args.role !== "coordinator") throw new Error("the leader starts coordinators only");
       // A worker with too much to do becomes a coordinator. It is never both at once.
       if (a.role === "worker") h.db.run("update agents set role = 'coordinator' where id = ?", [a.id]);
+      const permissions = { tools: args.tools ?? a.permissions.tools, targets: args.targets ?? a.permissions.targets, actions: args.actions ?? [], budget: Number(args.budget) };
       const want = {
         role: args.role as Role,
         model: args.model,
-        prompt: await prompt(h, args.role, args.skill),
+        prompt: [await prompt(h, args.role, args.skill), h.context?.(permissions.targets)].filter(Boolean).join("\n\n"),
         task: String(args.task),
-        permissions: { tools: args.tools ?? a.permissions.tools, targets: args.targets ?? a.permissions.targets, actions: args.actions ?? [], budget: Number(args.budget) },
+        permissions,
       };
       // While this agent waits for its child it does not hold a place, so a deep tree cannot block itself.
       release(h);

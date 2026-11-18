@@ -1,0 +1,8 @@
+kind: requires the right role
+applies_to: an operation meant for staff, admins or one service, not for every signed-in user
+statement: "<the operation> can be used only by <the role it is for>"
+ttl: 30d
+inputs:
+  - call it as an ordinary signed-up user
+  - set a role, admin flag or owner id in the body, the query and the headers
+  - reach the same effect through a batch, import or older route

@@ -1,0 +1,9 @@
+kind: is unpredictable
+applies_to: a value that grants access when presented (a session id, a reset or invite token, an API key, a one-time code, a signed link)
+statement: "<the token> cannot be guessed or built by anyone but its owner"
+ttl: 30d
+inputs:
+  - request two tokens and compare them for a pattern, a counter or a timestamp
+  - decode the token (base64, hex, JWT parts) and look for the email, user id or time inside it
+  - build a token for another account from what you know about that account
+  - reuse a token after it was used, after it expired, and after the password changed
