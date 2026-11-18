@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>defcon</title>
+<style>
+  :root { --bg: #fbfbfa; --fg: #1c1c1a; --dim: #6b6b66; --line: #e3e3de; --true: #1a7f37; --false: #c62828; --unchecked: #9a6700; --accepted: #5a4fcf; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --fg: #ecece8; --dim: #9a9a93; --line: #2e2e2b; --true: #4ac26b; --false: #ff6b6b; --unchecked: #d4a72c; --accepted: #a69bff; } }
+  body { margin: 0; padding: 24px 16px 64px; background: var(--bg); color: var(--fg); font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); margin: 32px 0 8px; }
+  .top { font-size: 16px; } .dim { color: var(--dim); }
+  .s { font-weight: 600; } .s.true { color: var(--true); } .s.false { color: var(--false); } .s.unchecked { color: var(--unchecked); } .s.accepted { color: var(--accepted); }
+  ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px solid var(--line); } #tree > ul { padding-left: 0; border: 0; }
+  li { margin: 4px 0; } li > div { cursor: pointer; } li > div:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  .row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+  code { font: 12px ui-monospace, monospace; } button, input, select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  button { cursor: pointer; } form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } input { flex: 1 1 160px; min-width: 0; }
+</style>
+<main>
+  <h1>defcon</h1>
+  <div class="top" id="top"></div>
+  <form onsubmit="return false"><label class="dim" for="by">Your name, stored with every decision</label><input id="by" placeholder="e.g. Sam" /></form>
+  <h2>Waiting for approval</h2><div id="pending"></div>
+  <h2>Claims</h2><div class="dim">Click a claim to select it.</div><div id="tree"></div>
+  <h2>Selected claim</h2><div id="selected" class="dim">None.</div>
+  <h2>Add a claim under the selected one</h2>
+  <form id="add"><input name="subject" placeholder="subject, e.g. analytics vendor" required /><input name="kind" placeholder="kind, e.g. never receives card numbers" required /><input name="statement" placeholder="the claim as one sentence" required />
+    <select name="risk"><option>high</option><option>medium</option><option>low</option></select><button>Add</button></form>
+  <h2>Recorded actions</h2><div id="actions"></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  $("by").value = localStorage.by || ""; $("by").oninput = () => (localStorage.by = $("by").value);
+  let state, picked;
+  const post = async (path, body) => {
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, by: $("by").value }) });
+    const out = await res.json(); if (!res.ok) alert(out.error); await load(); return out;
+  };
+  function claimLine(c) {
+    const d = el("div"); d.append(el("span", c.state, "s " + c.state), " ", el("span", c.statement));
+    d.append(el("span", `  ${c.risk ? c.risk + " risk" : ""}${c.origin === "person" ? " · added by a person" : ""}${c.base ? " · base assumption" : ""}${c.reason && c.state !== "true" ? " · " + c.reason : ""}`, "dim"));
+    d.onclick = () => { picked = c.id; render(); }; return d;
+  }
+  function tree(id, seen) {
+    const c = state.claims.find((x) => x.id === id); const li = el("li"); li.append(claimLine(c));
+    if (seen.has(id)) return li; seen.add(id);
+    const kids = state.links.filter((l) => l.parent === id);
+    if (kids.length) { const ul = el("ul"); kids.forEach((k) => ul.append(tree(k.child, seen))); li.append(ul); }
+    return li;
+  }
+  function render() {
+    const s = state.summary; const counts = Object.entries(s.counts).map(([k, v]) => `${k.replace(":", "")} ${v}`).join(" · ");
+    $("top").replaceChildren(el("span", "Our systems are secure: "), el("span", s.state, "s " + s.state), el("span", counts ? "  " + counts : "", "dim"));
+    const ul = el("ul"); ul.append(tree(state.top, new Set())); $("tree").replaceChildren(ul);
+    const pending = state.actions.filter((a) => a.status === "pending");
+    $("pending").replaceChildren(...(pending.length ? pending.map((a) => {
+      const r = el("div", null, "row"); r.append(el("div", `#${a.id} ${a.action}`), el("code", `${a.tool} ${a.args}`), el("div", `asked by ${a.agent}`, "dim"));
+      const f = el("form"); const yes = el("button", "Approve"), no = el("button", "Deny");
+      yes.onclick = () => post(`/api/actions/${a.id}`, { approve: true }); no.onclick = () => post(`/api/actions/${a.id}`, { approve: false });
+      f.onsubmit = () => false; f.append(yes, no); r.append(f); return r;
+    }) : [el("div", "Nothing is waiting.", "dim")]));
+    $("actions").replaceChildren(...state.actions.filter((a) => a.status !== "pending").map((a) => {
+      const r = el("div", null, "row"); r.append(el("div", `#${a.id} ${a.action}: ${a.status === "shadow" ? "shadow mode, would have run" : a.status}${a.decided_by ? " by " + a.decided_by : ""}`), el("code", `${a.tool} ${a.args}`)); return r;
+    }));
+    const c = state.claims.find((x) => x.id === picked);
+    if (!c) return $("selected").replaceChildren("None.");
+    const box = el("div", null, "row"); box.append(claimLine(c), el("code", c.id));
+    state.corrections.filter((x) => x.claim === c.id).forEach((x) => box.append(el("div", `Correction by ${x.by}: ${x.text}`, "dim")));
+    if (c.accepted_by) box.append(el("div", `Accepted by ${c.accepted_by} until ${new Date(c.accepted_until * 1000).toDateString()}`, "dim"));
+    const fix = el("form"); const note = el("input"); note.placeholder = "Correct the swarm, e.g. that branch does not apply to us"; const send = el("button", "Record correction");
+    fix.onsubmit = () => { post("/api/correct", { claim: c.id, text: note.value }); return false; }; fix.append(note, send); box.append(fix);
+    if (c.state === "false") { const f = el("form"); const until = el("input"); until.type = "date"; until.required = true; const b = el("button", "Accept until this date");
+      f.onsubmit = () => { post("/api/accept", { claim: c.id, until: until.value }); return false; }; f.append(until, b); box.append(f); }
+    $("selected").replaceChildren(box);
+  }
+  $("add").onsubmit = (e) => { post("/api/claims", { ...Object.fromEntries(new FormData(e.target)), parent: picked || state.top }); e.target.reset(); return false; };
+  async function load() { state = await (await fetch("/api/state")).json(); render(); }
+  load(); setInterval(load, 5000);
+</script>

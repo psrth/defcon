@@ -6,6 +6,7 @@ import { bindAddress, gvisor, selfTest } from "../infra/sandbox.ts";
 import * as actions from "./actions.ts";
 import * as agents from "./agents.ts";
 import { load, secret } from "./config.ts";
+import * as dashboard from "./dashboard.ts";
 import * as events from "./events.ts";
 import * as graph from "./graph.ts";
 import { connect } from "./mcp.ts";
@@ -15,7 +16,7 @@ import * as spend from "./spend.ts";
 import * as swarm from "./swarm.ts";
 import { tools } from "./tools.ts";
 
-const PORTS = { api: 7300, proxy: 7301 };
+const PORTS = { api: 7300, proxy: 7301, dashboard: 7333 };
 const root = resolve(import.meta.dir, "../..") + "/";
 const config = await load(process.argv[2] ?? join(root, "defcon.yaml"));
 secret(config.models.key); // fail now, not on the first model call
@@ -43,6 +44,7 @@ swarm.init(h);
 h.tools = [...tools, ...swarm.tools, ...(await connect(h))];
 
 serve(h, host, PORTS.api);
+dashboard.serve(h, PORTS.dashboard);
 // Only a running, sandboxed agent may fetch packages. Packages are text from outside.
 proxy.serve(PORTS.proxy, host, (token) => {
   const a = agents.find(db, "token", token);
@@ -61,5 +63,5 @@ if (await gvisor()) {
 }
 
 const modes = Object.entries(config.actions).map(([a, m]) => `${a}: ${m}`).join(", ");
-console.log(`harness : started. Agents reach it at ${h.url}. Actions: ${modes || "none"}`);
+console.log(`harness : started. Dashboard: http://127.0.0.1:${PORTS.dashboard}. Actions: ${modes || "none"}`);
 await events.run(h, swarm.ttlSeconds(config.discover_every));

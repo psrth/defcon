@@ -23,6 +23,7 @@ export function init(h: Harness) {
       claim text not null, method text not null, agent text not null,
       primary key (claim, method)
     );
+    create table if not exists corrections (claim text not null, by text not null, at integer not null, text text not null);
   `);
 }
 
@@ -57,7 +58,9 @@ function holds(h: Harness, a: Agent, claim: string, method: string) {
 
 function line(h: Harness, id: string, t: number) {
   const c = h.db.query<any, [string]>("select * from claims where id = ?").get(id);
-  const notes = [c.origin === "person" && "added by a person", c.base && "base assumption", c.reason].filter(Boolean).join("; ");
+  // A person's corrections travel with the claim, so every agent that reads it sees them.
+  const fixes = h.db.query<{ by: string; text: string }, [string]>("select by, text from corrections where claim = ?").all(id).map((x) => `correction from ${x.by}: ${x.text}`);
+  const notes = [c.origin === "person" && "added by a person", c.base && "base assumption", c.reason, ...fixes].filter(Boolean).join("; ");
   return `[${graph.state(h.db, id, t)}${c.risk ? `, ${c.risk} risk` : ""}] ${id} :: ${c.statement}${notes ? ` (${notes})` : ""}`;
 }
 

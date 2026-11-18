@@ -26,7 +26,11 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 - **Protect another repo.** Clone it into `targets/`.
 - **Change the limits.** Edit `spend` and `sandbox` in `defcon.yaml`: the monthly spend, and how many agents and sandboxes run at once.
 - **Add one claim by hand.** Add it through the harness, never by writing to `data/`. It is stored as added by a person, and the swarm cannot delete it.
+  `curl -X POST 127.0.0.1:7333/api/claims -H 'content-type: application/json' -d '{"by": "Sam", "parent": "<id of the claim it supports>", "subject": "analytics vendor", "kind": "never receives card numbers", "statement": "The analytics vendor never receives card numbers", "risk": "high"}'`
+  Read `GET 127.0.0.1:7333/api/state` first to find the right parent. Leave `parent` out to put it under the top claim.
 - **Accept a false claim.** Record it through the harness with the person's name and an end date. Do this only when a person asks for it.
+  `curl -X POST 127.0.0.1:7333/api/accept -H 'content-type: application/json' -d '{"by": "Sam", "claim": "<id>", "until": "2027-03-01"}'`
+- **Approve or deny a waiting action.** Never do this yourself. A person does it in the dashboard at `127.0.0.1:7333`.
 - **Add a kind of claim.** Add a claim type in `swarm/claims/`. The next discovery wave attaches it to everything it applies to.
 - **Change how often something is re-checked.** Change the TTL on its claim type in `swarm/claims/`.
 - **Add an event stream.** Add it in `connect/events/`, with the filter that says which claims it affects.
