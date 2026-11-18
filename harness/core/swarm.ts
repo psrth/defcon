@@ -33,7 +33,7 @@ async function kinds(h: Harness): Promise<{ file: string; body: string; parsed: 
   const files = (await readdir(dir)).filter((f) => f.endsWith(".yaml"));
   return Promise.all(files.map(async (file) => { const body = await Bun.file(join(dir, file)).text(); return { file, body, parsed: YAML.parse(body) as Kind }; }));
 }
-function ttlSeconds(ttl = "30d"): number {
+export function ttlSeconds(ttl = "30d"): number {
   const m = /^(\d+)([mhd])$/.exec(ttl);
   if (!m) throw new Error(`a TTL is written like 20m, 6h or 30d, not ${ttl}`);
   return Number(m[1]) * { m: 60, h: 3600, d: DAY }[m[2] as "m" | "h" | "d"];

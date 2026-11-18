@@ -1,2 +1,65 @@
-// Entry point for `bun start`. The harness is not built yet. See README.md for the spec.
-console.log("defcon: nothing is built yet. See README.md.");
+// Entry point for `bun start`. Defcon is a server: this brings up the harness and raises the first event.
+import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import local from "../infra/extend/local.ts";
+import { bindAddress, gvisor, selfTest } from "../infra/sandbox.ts";
+import * as actions from "./actions.ts";
+import * as agents from "./agents.ts";
+import { load, secret } from "./config.ts";
+import * as events from "./events.ts";
+import * as graph from "./graph.ts";
+import { connect } from "./mcp.ts";
+import * as proxy from "./proxy.ts";
+import { serve } from "./server.ts";
+import * as spend from "./spend.ts";
+import * as swarm from "./swarm.ts";
+import { tools } from "./tools.ts";
+
+const PORTS = { api: 7300, proxy: 7301 };
+const root = resolve(import.meta.dir, "../..") + "/";
+const config = await load(process.argv[2] ?? join(root, "defcon.yaml"));
+secret(config.models.key); // fail now, not on the first model call
+
+await mkdir(join(root, "data"), { recursive: true });
+const db = graph.open(join(root, "data/defcon.db"));
+const host = await bindAddress();
+const h: agents.Harness = {
+  db,
+  config,
+  root,
+  targets: resolve(root, config.targets),
+  url: `http://${host}:${PORTS.api}`,
+  adapters: [],
+  tools: [],
+  executors: new Map(),
+  waiting: new Map(),
+  free: config.sandbox.max_agents,
+  queue: [],
+};
+agents.init(db);
+spend.init(db);
+actions.init(h);
+swarm.init(h);
+h.tools = [...tools, ...swarm.tools, ...(await connect(h))];
+
+serve(h, host, PORTS.api);
+// Only a running, sandboxed agent may fetch packages. Packages are text from outside.
+proxy.serve(PORTS.proxy, host, (token) => {
+  const a = agents.find(db, "token", token);
+  if (a?.status !== "running" || !a.sandboxed) return false;
+  agents.taint(db, a.id);
+  return true;
+});
+
+if (await gvisor()) {
+  const adapter = local({ max_agents: config.sandbox.max_sandboxes, ports: PORTS });
+  await selfTest(adapter);
+  h.adapters.push(adapter);
+  console.log("harness : sandbox self-test passed (Docker with gVisor)");
+} else {
+  console.log("harness : gVisor is not registered with Docker. Workers will only read. Nothing from a target will be run, and every adversarial check stays unchecked.");
+}
+
+const modes = Object.entries(config.actions).map(([a, m]) => `${a}: ${m}`).join(", ");
+console.log(`harness : started. Agents reach it at ${h.url}. Actions: ${modes || "none"}`);
+await events.run(h, swarm.ttlSeconds(config.discover_every));
