@@ -90,7 +90,9 @@ function narrow(db: Database, parent: Agent, want: Permissions) {
   for (const kind of ["tools", "actions"] as const) if (extra(kind).length) throw new Error(`you cannot grant ${kind} you do not hold: ${extra(kind).join(", ")}`);
   const outside = want.targets.filter((t) => !within(t, parent.permissions.targets));
   if (outside.length) throw new Error(`you cannot grant targets you do not hold: ${outside.join(", ")}`);
-  if (!(want.budget > 0) || want.budget > remaining(db, parent)) throw new Error(`budget must be above 0 and at most what you have left: $${remaining(db, parent).toFixed(2)}`);
+  // A parent keeps a tenth of what it has left, so it can still read the reports of the agents it starts.
+  const most = remaining(db, parent) * 0.9;
+  if (!(want.budget > 0) || want.budget > most) throw new Error(`budget must be above 0 and at most $${most.toFixed(2)}: you must keep a tenth of what you have left for yourself`);
 }
 
 export const acquire = (h: Harness) => (h.free > 0 ? void h.free-- : new Promise<void>((go) => h.queue.push(go)));
@@ -102,7 +104,7 @@ export async function start(
   parent: Agent | null,
   want: { role: Role; model: "smart" | "small"; prompt: string; task: string; permissions: Permissions },
 ): Promise<{ id: string; report: string }> {
-  want.permissions.targets = want.permissions.targets.map((t) => t.replace(/^\/+|\/+$/g, ""));
+  want.permissions.targets = want.permissions.targets.map((t) => t.replace(/^\/*(targets\/)?|\/+$/g, ""));
   if (want.permissions.targets.some((t) => t.split("/").includes(".."))) throw new Error("a target cannot contain ..");
   if (parent) narrow(h.db, parent, want.permissions);
   const id = `${want.role}-${crypto.randomUUID().slice(0, 8)}`;
@@ -117,6 +119,8 @@ export async function start(
   let stop = () => {};
   let report: string;
   try {
+    // An agent whose starter has gone has nobody to report to, so it does not run.
+    if (parent && find(h.db, "id", parent.id)?.status !== "running") throw new Error("the agent that started this one has stopped");
     const done = new Promise<string>((resolve) => h.waiting.set(id, resolve));
     let alive: () => Promise<boolean>;
     if (sandboxed) {
@@ -146,8 +150,9 @@ export async function start(
       alive = async () => proc.exitCode === null;
       stop = () => proc.kill();
     }
+    // Only a sandbox has a time limit. A leader or coordinator spends its time waiting for the agents under it.
     const watch = (async () => {
-      for (const until = Date.now() + LIFETIME; Date.now() < until; await Bun.sleep(1000)) if (!(await alive())) return "failed: the agent stopped without a report";
+      for (const until = Date.now() + LIFETIME; !sandboxed || Date.now() < until; await Bun.sleep(1000)) if (!(await alive())) return "failed: the agent stopped without a report";
       return "failed: the agent ran out of time";
     })();
     report = await Promise.race([done, watch]);
@@ -159,6 +164,10 @@ export async function start(
     release(h);
   }
   h.db.run("update agents set status = ?, report = ? where id = ?", [report.startsWith("failed:") ? "failed" : "done", report, id]);
+  // Anything this agent started and left running is stopped with it.
+  for (const child of h.db.query<{ id: string }, [string]>("select id from agents where parent = ? and status = 'running'").all(id)) {
+    h.waiting.get(child.id)?.("failed: the agent that started this one has stopped");
+  }
   await trace(h, id, { kind: "end", report });
   return { id, report };
 }
