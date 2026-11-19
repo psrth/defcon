@@ -12,6 +12,7 @@ import * as dashboard from "../core/dashboard.ts";
 import * as graph from "../core/graph.ts";
 import * as proxy from "../core/proxy.ts";
 import * as queue from "../core/queue.ts";
+import { serve as serveApi } from "../core/server.ts";
 import * as spend from "../core/spend.ts";
 import * as swarm from "../core/swarm.ts";
 import { allowed, call, tools } from "../core/tools.ts";
@@ -242,6 +243,16 @@ describe("the edges of the harness", () => {
   test("and a registry on an unusual port", async () => expect(await viaProxy("CONNECT registry.npmjs.org:22")).toContain("403"));
   test("and an agent it does not know", async () => expect(await viaProxy("CONNECT registry.npmjs.org:443", "bad")).toContain("403"));
   const post = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${d.port}/api/actions/1`, { method: "POST", headers, body: JSON.stringify({ by: "x", approve: true }) }).then((r) => r.status);
+  test("a malformed request from inside a sandbox gets an error, not a crash", async () => {
+    const h = harness();
+    const a = agent(h, "worker");
+    const api = serveApi(h, "127.0.0.1", 0);
+    const post = (path: string, body: string) => fetch(`http://127.0.0.1:${api.port}${path}`, { method: "POST", headers: { authorization: `Bearer ${a().token}` }, body }).then((r) => r.status);
+    expect(await post("/tool", '{"name": "read_claims", "arguments": }')).toBe(400);
+    expect(await post("/tool", "[]")).toBe(400);
+    expect(await post("/v1/chat/completions", "not json")).toBe(400);
+    api.stop(true);
+  });
   test("a web page cannot approve an action through the dashboard", async () => {
     expect(await post({ "content-type": "application/json", origin: "https://evil.example" })).toBe(403);
     expect(await post({ "content-type": "text/plain" })).toBe(404);
