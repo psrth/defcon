@@ -11,6 +11,7 @@ import { secret } from "../core/config.ts";
 import * as dashboard from "../core/dashboard.ts";
 import * as graph from "../core/graph.ts";
 import * as proxy from "../core/proxy.ts";
+import * as queue from "../core/queue.ts";
 import * as spend from "../core/spend.ts";
 import * as swarm from "../core/swarm.ts";
 import { call, tools } from "../core/tools.ts";
@@ -146,6 +147,85 @@ describe("checks: the harness sets the state, not the agent", () => {
     return expect(call(h, other(), "submit_proof", { claim: id, proof: "made-up", holds: true, why: "trust me" })).rejects.toThrow("no such proof");
   });
   test("a different agent on a different model settles it", async () => { expect(await call(h, other(), "submit_attempt", { claim: id, attempt: "tried" })).toContain("true"); });
+});
+
+describe("the job queue", () => {
+  const fresh = () => { const db = graph.open(":memory:"); queue.init(db); return db; };
+  const drain = async (db: any, processors: Record<string, queue.Processor>, concurrency = 2) => {
+    const stop = queue.run(db, processors, { concurrency: () => concurrency, tick: 5 });
+    for (let i = 0; i < 400 && !queue.idle(db); i++) await Bun.sleep(5);
+    stop();
+  };
+  const state = (db: any, id: string) => db.query("select state, attempts, result from jobs where id = ?").get(id);
+
+  test("the same work is never queued twice, but can be queued again once finished", async () => {
+    const db = fresh();
+    expect(queue.add(db, { id: "check:a", name: "x" })).toBe(true);
+    expect(queue.add(db, { id: "check:a", name: "x" })).toBe(false);
+    await drain(db, { x: async () => "ok" });
+    expect(queue.add(db, { id: "check:a", name: "x" })).toBe(true);
+  });
+  test("never more than the cap run at once", async () => {
+    const db = fresh();
+    let now = 0, most = 0;
+    for (let i = 0; i < 9; i++) queue.add(db, { id: `j${i}`, name: "x" });
+    await drain(db, { x: async () => { most = Math.max(most, ++now); await Bun.sleep(10); now--; } }, 3);
+    expect(most).toBe(3);
+    expect(queue.counts(db)).toEqual({ completed: 9 });
+  });
+  test("the lowest priority number runs first", async () => {
+    const db = fresh();
+    const order: string[] = [];
+    queue.add(db, { id: "low", name: "x", priority: 30 });
+    queue.add(db, { id: "high", name: "x", priority: 10 });
+    queue.add(db, { id: "mid", name: "x", priority: 20 });
+    await drain(db, { x: async (j) => void order.push(j.id) }, 1);
+    expect(order).toEqual(["high", "mid", "low"]);
+  });
+  test("a failed job is retried after a wait, then fails for good", async () => {
+    const db = fresh();
+    queue.add(db, { id: "flaky", name: "x", attempts: 2 });
+    const stop = queue.run(db, { x: async () => { throw new Error("provider down"); } }, { concurrency: () => 1, tick: 5 });
+    await Bun.sleep(40);
+    expect(state(db, "flaky")).toMatchObject({ state: "delayed", attempts: 1, result: "provider down" });
+    db.run("update jobs set run_at = 0");
+    await Bun.sleep(40);
+    stop();
+    expect(state(db, "flaky")).toMatchObject({ state: "failed", attempts: 2 });
+  });
+  test("an error that retrying cannot fix fails at once", async () => {
+    const db = fresh();
+    queue.add(db, { id: "moot", name: "x" });
+    await drain(db, { x: async () => { throw new queue.NoRetry("the claim no longer needs it"); } });
+    expect(state(db, "moot")).toMatchObject({ state: "failed", attempts: 1 });
+  });
+  test("a job waits for the jobs it depends on, and fails if one of them fails", async () => {
+    const db = fresh();
+    const order: string[] = [];
+    queue.add(db, { id: "attack", name: "x", priority: 1, after: ["argue"] });
+    queue.add(db, { id: "argue", name: "x", priority: 50 });
+    queue.add(db, { id: "attack2", name: "x", after: ["argue2"] });
+    queue.add(db, { id: "argue2", name: "bad" });
+    await drain(db, { x: async (j) => void order.push(j.id), bad: async () => { throw new queue.NoRetry("no"); } });
+    expect(order).toEqual(["argue", "attack"]);
+    expect(state(db, "attack2").state).toBe("failed");
+  });
+  test("a delayed job does not start early, and a paused queue starts nothing", async () => {
+    const db = fresh();
+    queue.add(db, { id: "ttl", name: "x", delay: 60_000 });
+    queue.add(db, { id: "now", name: "x" });
+    const stop = queue.run(db, { x: async () => "ok" }, { concurrency: () => 2, paused: () => true, tick: 5 });
+    await Bun.sleep(30);
+    stop();
+    expect([state(db, "ttl").state, state(db, "now").state]).toEqual(["delayed", "waiting"]);
+  });
+  test("a job that was running when the harness stopped starts again", () => {
+    const db = fresh();
+    queue.add(db, { id: "cut", name: "x" });
+    db.run("update jobs set state = 'active'");
+    queue.init(db);
+    expect(state(db, "cut").state).toBe("waiting");
+  });
 });
 
 describe("the threat model reaches later agents as data", () => {
