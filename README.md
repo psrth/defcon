@@ -97,11 +97,12 @@ E.g. you tell your agent "the analytics vendor must never receive card numbers".
    E.g. "The search endpoint cannot be used for SQL injection."
 2. **Analytical**: it reads the code and config, writes an argument, and writes a prediction of what should be observable if the claim is true.
    E.g. "All 4 queries in search.ts use parameters, so input cannot change a query. Prediction: no injection input will alter one."
-3. **Adversarial**: a different worker, on a different model, gets the claim and the prediction and tries to break it. Inputs are harmless (they detect a flaw and never change data), and it runs in a sandbox or on staging.
+3. **Adversarial**: a different worker gets the claim and the prediction and tries to break it. The first attack runs on the small model. If the claim survives, a second worker on a different model from the one that wrote the argument attacks it again. Inputs are harmless (they detect a flaw and never change data), and it runs in a sandbox or on staging.
    E.g. it starts billing-api in its sandbox and sends 500 injection inputs to the search endpoint as a logged-in customer. None succeeds.
 4. **Proved**: for the few kinds of claim where a formal tool exists, the tool's result is the evidence.
    E.g. for "this bucket is not public", the cloud provider's access analysis shows that no policy grants public access.
-5. The harness sets the state by rule. True: an argument and no counterexample, or a proof. False: a counterexample, which is stored. Unchecked: anything else, with the reason.
+5. The harness sets the state by rule. False: a counterexample from any model, which is stored. True: an argument that survived an attack by a different model, or a proof. Unchecked: anything else, with the reason.
+   E.g. the small model argues a claim holds, and the small model fails to break it. That is not enough. The smart model attacks it too before it is marked true.
 6. The adversarial test is saved with the claim, so the next re-check runs as plain code.
 
 Four claims, and how each one ends up:

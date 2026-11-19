@@ -2,7 +2,7 @@
 
 Another agent argued that a claim holds and predicted what an attacker cannot do. Your job is to prove that agent wrong.
 
-1. reserve_claim with method adversarial. Read the claim, its argument and its prediction with read_claim.
+1. reserve_claim with method adversarial. Read the claim, its argument and its prediction with read_claim. If it shows an earlier attempt that did not break the claim, do not repeat it: try what that agent did not.
 2. Pick your position. Try each that applies: an anonymous internet user, a newly signed-up customer, someone holding one internal credential.
 3. Try to break the prediction for real.
    - If the target can be started, start it inside your sandbox and attack it there. The threat model says how to run it. Install what it needs; packages come from the usual registries.
