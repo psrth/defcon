@@ -286,8 +286,9 @@ actions:                          # shadow -> approval -> automatic, or never
 ```
 
 - **Models**: drop in any key and it works. The file names a base URL, where the token lives, one smart model and one small model. If your provider does not report what each call cost, add `models.prices`, or every call is counted as the agent's whole budget.
-- **Sandboxes**: every worker runs in one: a local Docker container with gVisor as the runtime. A worker that needs to run a target for an adversarial check starts it inside its own sandbox.
-- A sandbox's network reaches only the harness. Packages come through a proxy in the harness that reaches package registries and nothing else.
+- **Sandboxes**: every worker has one: a local Docker container with gVisor as the runtime. The sandbox holds a copy of the target and nothing else. The agent itself runs next to the harness and sends commands in, so no token, no agent code and no route to the harness exist inside a sandbox. A worker that needs to run a target for an adversarial check starts it there.
+  E.g. a package's install script runs inside the sandbox during `npm install`. It finds nothing to steal and nothing to call.
+- A sandbox's network reaches one thing: a proxy in the harness that reaches package registries and nothing else.
   E.g. `npm install` works. A package that tries to send your code to another address during install is blocked.
 - Without gVisor, defcon still starts, but workers only read. Nothing from a target is run, and every adversarial check stays unchecked with the reason "no safe sandbox". Defcon never falls back to plain Docker.
 - **Spend**: one monthly limit. When it is spent, the swarm stops, and the claims it did not reach stay unchecked with that as the reason.
@@ -389,13 +390,13 @@ E.g. to check "no suspicious activity" every 5 minutes instead of every 20, you 
 
 Defcon starts on one machine. `harness/infra/extend/` is where it grows.
 
-- An **adapter** is one file that can start a worker somewhere else: a virtual machine, a container platform, a hosted sandbox service. It implements four calls: `capacity`, `start`, `status` and `stop`.
+- An **adapter** is one file that can start a worker somewhere else: a virtual machine, a container platform, a hosted sandbox service. It implements five calls: `capacity`, `start`, `exec`, `status` and `stop`.
 - Defcon ships one adapter, `local.ts`: Docker with gVisor on this machine. You add the others.
   E.g. you write `cloud-run.ts`, list it in `defcon.yaml`, and extra workers start there.
-- Every adapter must give a worker the same three things: isolation at least as strong as gVisor, a network that reaches only the harness, and limits with cleanup.
-- The harness tests an adapter before it uses it. It starts a harmless worker that tries to reach a forbidden address and to exceed its limits. Both must fail.
+- Every adapter must give a sandbox the same three things: isolation at least as strong as gVisor, a network that reaches only the package proxy, and limits with cleanup.
+- The harness tests an adapter before it uses it. It starts a sandbox and, from inside it, tries to reach a forbidden address and to exceed its limits. Both must fail.
 - A worker on another platform receives a copy of the target it is checking.
-- The harness must be reachable from wherever workers run, over TLS.
+- The harness reaches each sandbox through its adapter to run commands. A sandbox never calls the harness.
 
 ```yaml
 sandbox:
@@ -413,7 +414,7 @@ How the harness decides that it needs more:
 - `extend_capacity` is a kind of action like any other, and it starts in shadow mode.
   E.g. with `extend_capacity: approval`, a request appears in the dashboard. You approve, workers start through the next adapter in the list, and when the queue stays short they are stopped.
 
-Agents on different machines never talk to each other. Wherever a worker runs, it talks only to the harness.
+Sandboxes on different machines never talk to each other, and agents always run next to the harness.
 
 ## Maintenance
 

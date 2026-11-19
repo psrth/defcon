@@ -8,7 +8,7 @@ export type Tool = {
   description: string;
   parameters: object;
   roles: Role[];
-  // "sandbox": runs inside the worker's sandbox, never in the harness. "reader": only for a worker that has no sandbox.
+  // "sandbox": only for a worker that has a sandbox. "reader": only for a worker that has none.
   where?: "sandbox" | "reader";
   run?: (h: Harness, a: Agent, args: any) => Promise<string> | string;
 };
@@ -66,6 +66,11 @@ export const tools: Tool[] = [
     parameters: object({ command: text("the command, run with sh -c") }),
     roles: ["worker"],
     where: "sandbox",
+    run(h, a, args) {
+      const box = h.sandboxes.get(a.id);
+      if (!box) throw new Error("you have no sandbox");
+      return box.exec(a.id, String(args.command));
+    },
   },
   {
     name: "read_file",

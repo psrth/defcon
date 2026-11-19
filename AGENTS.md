@@ -51,7 +51,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
       action: revoke_key                                            # the kind of action in defcon.yaml
       lock: { account: prod }                                       # arguments an agent cannot choose
   ```
-- **Run workers on more machines.** Add one adapter file in `harness/infra/extend/` that implements `capacity`, `start`, `status` and `stop`, then list it under `sandbox.extend` in `defcon.yaml`. The adapter must give a worker isolation at least as strong as gVisor, a network that reaches only the harness, and limits with cleanup. The harness tests this before it uses the adapter.
+- **Run workers on more machines.** Add one adapter file in `harness/infra/extend/` that implements `capacity`, `start`, `exec`, `status` and `stop`, then list it under `sandbox.extend` in `defcon.yaml`. The adapter must give a sandbox isolation at least as strong as gVisor, a network that reaches only the package proxy, and limits with cleanup. Never put a token, the agent program or the harness address inside a sandbox. The harness tests this before it uses the adapter.
 - **Let defcon act without asking.** Move a kind of action from `shadow` to `approval` to `automatic` in `defcon.yaml`. Do this only when a person asks for it.
 
 ## What "true" means

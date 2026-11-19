@@ -1,5 +1,5 @@
 // What agents can reach: their own instructions, their tools, and the model gateway. Nothing else.
-import { report as selfTestReport } from "../infra/sandbox.ts";
+// It listens on this machine only. No sandbox can reach it.
 import { type Agent, type Harness, find, remaining, trace } from "./agents.ts";
 import { secret } from "./config.ts";
 import { charge, spentThisMonth } from "./spend.ts";
@@ -14,14 +14,10 @@ export function serve(h: Harness, hostname: string, port: number) {
     idleTimeout: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
-      const selftest = /^\/selftest\/([\w-]+)\/(\w+)$/.exec(path);
-      if (selftest) return json({ ok: !!selfTestReport(selftest[1]!, selftest[2]!) });
-
       const a = find(h.db, "token", req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "");
       if (!a || a.status !== "running") return json({ error: "unknown agent" }, 401);
 
       if (path === "/me") return json({ id: a.id, role: a.role, model: a.model, prompt: a.prompt, task: a.task, sandbox: !!a.sandboxed });
-      if (a.role === "test" && path !== "/done") return json({ error: "a saved test has no tools and no model" }, 403);
       if (path === "/tools") return json(allowed(h, a).map(({ name, description, parameters }) => ({ name, description, parameters })));
       // A request can come from anything inside the sandbox, not only the agent program, so its body is not trusted to parse.
       const body = async () => (await req.json().catch(() => null)) as Record<string, unknown> | null;

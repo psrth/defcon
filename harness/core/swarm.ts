@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { YAML } from "bun";
-import { type Agent, type Harness, start } from "./agents.ts";
+import { type Agent, type Harness, place, start } from "./agents.ts";
 import * as graph from "./graph.ts";
 import * as queue from "./queue.ts";
 import { type Tool, prompt, schema } from "./tools.ts";
@@ -273,8 +273,19 @@ export async function recheck(h: Harness, claim: string): Promise<boolean> {
   const file = Bun.file(join(evidenceDir(h, claim), "test.json"));
   const arg = part(h, claim, "argument");
   if (!h.adapters.length || !arg || !(await file.exists())) return false;
-  const test = (await file.json()) as { files: unknown; command: string; targets: string[] };
-  const { report } = await start(h, { role: "test", model: "small", prompt: "", task: JSON.stringify(test), permissions: { tools: [], targets: test.targets, actions: [], budget: 0 } });
+  const test = (await file.json()) as { files: { path: string; content: string }[]; command: string; targets: string[] };
+  const id = `test-${crypto.randomUUID().slice(0, 8)}`;
+  const box = await place(h, id, test.targets, null);
+  let report: string;
+  try {
+    for (const f of test.files ?? []) {
+      const path = `'${f.path.replaceAll("'", "'\\''")}'`;
+      await box.adapter.exec(id, `mkdir -p "$(dirname ${path})" && printf %s '${Buffer.from(f.content).toString("base64")}' | base64 -d > ${path}`);
+    }
+    report = await box.adapter.exec(id, test.command);
+  } finally {
+    box.stop();
+  }
   if (!report.endsWith("[exit 0]")) {
     graph.markUnchecked(h.db, [claim], `the saved test no longer passes: ${report.slice(-300)}`);
     return false;

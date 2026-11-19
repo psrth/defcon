@@ -28,7 +28,7 @@ function harness(modes: Record<string, string> = {}) {
   const db = graph.open(":memory:");
   graph.discovered(db);
   const h = {
-    db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(),
+    db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(), sandboxes: new Map(), proxyKeys: new Map(),
     starved: { ids: new Set<string>(), since: null, last: 0 },
     config: { models: { base_url: "", key: "env:X", smart: "big", small: "little" }, sandbox: { provider: "docker", max_agents: 4, max_sandboxes: 1, extend: [] }, spend: { monthly_usd: 10 }, targets: "targets/", actions: modes },
   } as unknown as agents.Harness;
@@ -87,6 +87,13 @@ describe("scope: nothing outside the agent's targets", () => {
   test("a reader, who has read outside text, has no tool that reads targets or runs anything", () => {
     const names = allowed(h, agent(h, "reader")()).map((t) => t.name);
     expect(names.sort()).toEqual(["mark_unchecked", "read_claim", "read_claims"]);
+  });
+  test("a shell command goes to the agent's own sandbox, and an agent without one is refused", async () => {
+    const mine = agent(h, "worker"), other = agent(h, "worker");
+    h.db.run("update agents set sandboxed = 1 where id in (?, ?)", [mine().id, other().id]);
+    h.sandboxes.set(mine().id, { exec: async (id: string, c: string) => `${id} ran ${c}` } as any);
+    expect(await call(h, mine(), "shell", { command: "ls" })).toBe(`${mine().id} ran ls`);
+    await expect(call(h, other(), "shell", { command: "ls" })).rejects.toThrow("no sandbox");
   });
   test("a target path written with .. is refused before anything starts", () =>
     expect(agents.start(h, { role: "worker", model: "small", prompt: "", task: "", permissions: { tools: [], targets: ["app/../other"], actions: [], budget: 1 } })).rejects.toThrow(".."));
