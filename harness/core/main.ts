@@ -17,6 +17,10 @@ import * as spend from "./spend.ts";
 import * as swarm from "./swarm.ts";
 import { tools } from "./tools.ts";
 
+// Defcon is a server. One failed call, to a model or a tool, is logged and must never stop it.
+process.on("unhandledRejection", (e) => console.error("defcon: an error was not handled:", e));
+process.on("uncaughtException", (e) => console.error("defcon: an error was not handled:", e));
+
 const PORTS = { api: 7300, proxy: 7301, dashboard: 7333 };
 const root = resolve(import.meta.dir, "../..") + "/";
 const config = await load(process.argv[2] ?? join(root, "defcon.yaml"));

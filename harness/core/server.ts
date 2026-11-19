@@ -45,11 +45,12 @@ async function gateway(h: Harness, a: Agent, req: Request): Promise<Response> {
 
   const m = h.config.models;
   const body = { ...((await req.json()) as object), model: m[a.model], stream_options: { include_usage: true }, usage: { include: true } };
+  // The provider being unreachable is the agent's problem to retry, never a reason for the harness to stop.
   const res = await fetch(`${m.base_url.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${secret(m.key)}`, "content-type": "application/json" },
     body: JSON.stringify(body),
-  });
+  }).catch((e) => new Response(JSON.stringify({ error: { message: `the model provider could not be reached: ${(e as Error).message}` } }), { status: 502 }));
   if (!res.ok || !res.body) {
     const error = await res.text();
     await trace(h, a.id, { kind: "model", model: body.model, request: body, status: res.status, error });
@@ -68,6 +69,6 @@ async function gateway(h: Harness, a: Agent, req: Request): Promise<Response> {
     // A call whose cost is unknown counts as the agent's whole budget, so a limit is never passed unseen.
     charge(h.db, a.id, cost ?? remaining(h.db, a));
     await trace(h, a.id, { kind: "model", model: body.model, request: body, response, cost: cost ?? "unknown" });
-  });
+  }).catch((e) => trace(h, a.id, { kind: "model", model: body.model, request: body, error: `the response was cut off: ${(e as Error).message}` }));
   return new Response(toAgent, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
 }
