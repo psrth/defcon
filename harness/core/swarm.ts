@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { YAML } from "bun";
-import { type Agent, type Harness, type Permissions, start } from "./agents.ts";
+import { type Agent, type Harness, start } from "./agents.ts";
 import * as graph from "./graph.ts";
-import { spentThisMonth } from "./spend.ts";
+import * as queue from "./queue.ts";
 import { type Tool, prompt, schema } from "./tools.ts";
 
 const { text, list, object } = schema;
@@ -78,7 +78,7 @@ export const tools: Tool[] = [
     name: "read_claims",
     description: "Read the graph as a tree: each claim's state, risk, id and statement. Use `only` to list just the claims that need a check.",
     parameters: object({ under: text("the id of a claim to start from. Leave out for the top claim"), only: { type: "string", enum: ["need_check", "false"] } }, []),
-    roles: ["leader", "coordinator", "worker"],
+    roles: ["reader", "worker"],
     run(h, _a, args) {
       const t = now();
       const total = h.db.query<{ n: number }, []>("select count(*) n from claims").get()!.n;
@@ -101,7 +101,7 @@ export const tools: Tool[] = [
     name: "read_claim",
     description: "Read everything stored about one claim: what it depends on, the claims above and under it, the last argument, prediction and attempt, and its history.",
     parameters: object({ claim: text("the claim's id") }),
-    roles: ["leader", "coordinator", "worker"],
+    roles: ["reader", "worker"],
     run(h, _a, args) {
       exists(h, args.claim);
       const q = (sql: string) => h.db.query<any, [string]>(sql).all(args.claim);
@@ -124,7 +124,7 @@ export const tools: Tool[] = [
     name: "read_claim_kinds",
     description: "Read the kinds of claim defcon knows: what each applies to, how it is worded, and its test inputs.",
     parameters: object({}),
-    roles: ["coordinator", "worker"],
+    roles: ["worker"],
     run: async (h) => (await kinds(h)).map((k) => `# ${k.file}\n${k.body}`).join("\n"),
   },
   {
@@ -259,7 +259,7 @@ export const tools: Tool[] = [
     name: "mark_unchecked",
     description: "Mark claims as out of date because of the change you were shown. You can add to what the filter already marked, never remove from it.",
     parameters: object({ claims: list("the ids of the claims the change affects"), reason: text("what in the change affects them") }),
-    roles: ["leader"],
+    roles: ["reader"],
     run(h, _a, args) {
       args.claims.forEach((id: string) => exists(h, id));
       graph.markUnchecked(h.db, args.claims, args.reason);
@@ -274,7 +274,7 @@ export async function recheck(h: Harness, claim: string): Promise<boolean> {
   const arg = part(h, claim, "argument");
   if (!h.adapters.length || !arg || !(await file.exists())) return false;
   const test = (await file.json()) as { files: unknown; command: string; targets: string[] };
-  const { report } = await start(h, null, { role: "test", model: "small", prompt: "", task: JSON.stringify(test), permissions: { tools: [], targets: test.targets, actions: [], budget: 0 } });
+  const { report } = await start(h, { role: "test", model: "small", prompt: "", task: JSON.stringify(test), permissions: { tools: [], targets: test.targets, actions: [], budget: 0 } });
   if (!report.endsWith("[exit 0]")) {
     graph.markUnchecked(h.db, [claim], `the saved test no longer passes: ${report.slice(-300)}`);
     return false;
@@ -283,42 +283,176 @@ export async function recheck(h: Harness, claim: string): Promise<boolean> {
   return true;
 }
 
-// The top of the permission tree. It comes from the config; agents only ever narrow it.
-export async function rootPermissions(h: Harness): Promise<Permissions> {
-  return {
-    tools: h.tools.map((t) => t.name),
-    targets: (await readdir(h.targets, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name),
-    actions: Object.entries(h.config.actions).flatMap(([action, mode]) => (mode === "never" ? [] : [action])),
-    budget: h.config.spend.monthly_usd - spentThisMonth(h.db),
-  };
+// ---- Jobs. Code decides what work exists, in what order, and with which permissions. Models do the work inside a job.
+
+// One row per kind of job that runs a model: which skill, which model, and the most it may spend in US dollars.
+// The analytical and adversarial checks must be on different models; the harness refuses an attempt otherwise.
+export const JOBS = {
+  mark: { skill: "mark", model: "smart", budget: 0.5 },
+  "threat-model": { skill: "threat-model", model: "smart", budget: 2 },
+  "break-down": { skill: "break-down", model: "smart", budget: 1.5 },
+  explore: { skill: "explore", model: "small", budget: 1 },
+  basics: { skill: "basics", model: "small", budget: 0.5 },
+  "gap-pass": { skill: "gap-pass", model: "smart", budget: 2 },
+  wildcard: { skill: "wildcard", model: "smart", budget: 1.5 },
+  "set-risk": { skill: "set-risk", model: "small", budget: 0.5 },
+  analytical: { skill: "analytical", model: "small", budget: 0.5 },
+  adversarial: { skill: "adversarial", model: "smart", budget: 1.5 },
+} as const satisfies Record<string, { skill: string; model: "smart" | "small"; budget: number }>;
+const MAX_WAVES = 4;
+
+const allTargets = async (h: Harness) => (await readdir(h.targets, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+const reading = (h: Harness) => (h.adapters.length ? ["shell"] : ["read_file", "list_files", "search"]);
+const connected = (h: Harness) => h.tools.filter((t) => t.name.includes("__")).map((t) => t.name);
+const allowedActions = (h: Harness) => Object.entries(h.config.actions).flatMap(([action, mode]) => (mode === "never" ? [] : [action]));
+
+// Starts the one agent a job needs. Its permissions come from here, never from another agent.
+async function agent(h: Harness, kind: keyof typeof JOBS, o: { task: string; targets: string[]; tools: string[]; actions?: string[]; swap?: boolean; model?: "smart" | "small"; role?: "reader" | "worker" }) {
+  const job = JOBS[kind];
+  const model = o.model ?? (o.swap ? (job.model === "smart" ? "small" : "smart") : job.model);
+  const role = o.role ?? "worker";
+  const guide = [await prompt(h, role, job.skill), h.context?.(o.targets)].filter(Boolean).join("\n\n");
+  return start(h, { role, model, prompt: guide, task: o.task, permissions: { tools: o.tools, targets: o.targets, actions: o.actions ?? [], budget: job.budget } });
 }
 
-export type Event = { what: string; change?: string; discover?: boolean };
-
-// There is exactly one leader, so events are handled one at a time.
-let turn: Promise<unknown> = Promise.resolve();
-export function react(h: Harness, event: Event): Promise<void> {
-  const mine = turn.then(() => handle(h, event));
-  turn = mine.catch((e) => console.error(`defcon: handling "${event.what}" failed:`, e));
-  return mine;
+// Lower runs first: a claim that only needs its second check, then claims the target itself can settle, then by risk.
+function priority(h: Harness, claim: string): number {
+  const c = h.db.query<{ risk: string | null }, [string]>("select risk from claims where id = ?").get(claim);
+  const inTarget = h.db.query("select 1 from dependencies where claim = ?").get(claim);
+  return ({ high: 30, medium: 50, low: 70 }[c?.risk ?? ""] ?? 70) - (inTarget ? 10 : 0);
 }
 
-async function handle(h: Harness, event: Event) {
-  const root = await rootPermissions(h);
-  if (root.budget <= 0) return console.error(`defcon: the monthly spend limit is reached. "${event.what}" was not handled, and its claims stay unchecked.`);
-  const leader = async (skill: string, task: string, tools: string[], actions: string[]) =>
-    start(h, null, { role: "leader", model: "smart", prompt: await prompt(h, "leader", skill), task, permissions: { ...root, tools: root.tools.filter((t) => tools.includes(t)), actions } });
-
-  // 1. The leader reads the change and marks any claims the code filter could not know about.
-  //    This leader has read text from outside, so it ends here. A fresh one does the rest.
-  if (event.change) await leader("mark", `Event: ${event.what}\n\nThe change:\n${event.change.slice(0, 60_000)}`, ["read_claims", "read_claim", "mark_unchecked"], []);
-
-  // 2. The cheapest thing that can re-check a claim does: its saved test, as plain code.
-  await Promise.all(graph.unchecked(h.db).map((id) => recheck(h, id)));
-
-  // 3. Models handle what is left.
-  const left = graph.unchecked(h.db).length;
-  if (!left && !event.discover) return;
-  const notLeader = root.tools.filter((t) => t !== "mark_unchecked");
-  await leader("lead", `Event: ${event.what}\n${event.discover ? "Run discovery, then have every claim that needs a check checked." : ""}\n${left} claims need a check now.`, notLeader, root.actions);
+// Queues what one claim still needs. Job ids are fixed per claim, so nothing is ever queued twice.
+function queueChecks(h: Harness, claim: string) {
+  if (part(h, claim, "argument") && !part(h, claim, "attempt")) return queue.add(h.db, { id: `adversarial:${claim}`, name: "adversarial", data: { claim }, priority: 10, attempts: 2 });
+  h.db.run("delete from checks where claim = ?", [claim]);
+  queue.add(h.db, { id: `analytical:${claim}`, name: "analytical", data: { claim }, priority: priority(h, claim), attempts: 2 });
+  queue.add(h.db, { id: `adversarial:${claim}`, name: "adversarial", data: { claim }, priority: priority(h, claim) - 1, attempts: 2, after: [`analytical:${claim}`] });
 }
+
+// A check job counts as done only if the graph shows a result that was written while it ran.
+const lastResult = (h: Harness) => h.db.query<{ n: number }, []>("select coalesce(max(rowid), 0) n from history").get()!.n;
+function wrote(h: Harness, claim: string, agentId: string, which: "argument" | "attempt", since: number) {
+  if (part(h, claim, which)?.agent === agentId) return true;
+  return !!h.db.query("select 1 from history where claim = ? and rowid > ?").get(claim, since);
+}
+function gaveUp(h: Harness, job: queue.Job, why: string): never {
+  if (job.attempts < job.max_attempts) throw new Error(why);
+  graph.settle(h.db, job.data.claim, { model: "harness", reason: `${why}, after ${job.attempts} tries` });
+  throw new queue.NoRetry(why);
+}
+const targetsOf = async (h: Harness, claim: string) => {
+  const deps = h.db.query<{ path: string }, [string]>("select path from dependencies where claim = ?").all(claim).map((d) => d.path.split("/")[0]!);
+  const all = await allTargets(h);
+  const named = [...new Set(deps)].filter((t) => all.includes(t));
+  return named.length ? named : all;
+};
+
+export type Event = { what: string; change?: string; discover?: boolean; claims?: string[] };
+
+// An event becomes jobs. A change is read first; discovery starts a wave; everything ends in a plan.
+export function onEvent(h: Harness, event: Event) {
+  const n = Date.now();
+  if (event.change) queue.add(h.db, { id: `mark:${n}`, name: "mark", data: event, priority: 1, attempts: 2 });
+  else if (event.discover) queue.add(h.db, { id: `discover:${n}:1`, name: "discover", data: { run: n, wave: 1, quiet: 0 }, priority: 2 });
+  else queue.add(h.db, { id: `plan:${n}`, name: "plan", data: { claims: event.claims }, priority: 2 });
+}
+
+export const processors = (h: Harness): Record<string, queue.Processor> => ({
+  // A reader looks at the change and marks claims the code filter could not know about. It has read
+  // text from outside, so it holds no actions and does nothing else.
+  async mark(job) {
+    const task = `Event: ${job.data.what}\n\nThe change:\n${String(job.data.change).slice(0, 60_000)}`;
+    const { report } = await agent(h, "mark", { role: "reader", task, targets: [], tools: ["read_claims", "read_claim", "mark_unchecked"] });
+    queue.add(h.db, { id: `plan:${Date.now()}`, name: "plan", priority: 2 });
+    if (report.startsWith("failed:")) throw new Error(report);
+    return report.slice(0, 300);
+  },
+
+  // Decides what each unchecked claim needs. The cheapest thing that can re-check it goes first: its saved test, as plain code.
+  async plan(job) {
+    const ids = graph.unchecked(h.db).filter((id) => id !== graph.TOP && (!job.data.claims || job.data.claims.includes(id)));
+    for (const id of ids) {
+      const saved = h.adapters.length > 0 && part(h, id, "argument") && part(h, id, "attempt") && (await Bun.file(join(evidenceDir(h, id), "test.json")).exists());
+      if (saved) queue.add(h.db, { id: `test:${id}`, name: "test", data: { claim: id }, priority: 5, attempts: 1 });
+      else queueChecks(h, id);
+    }
+    return `${ids.length} claims queued`;
+  },
+
+  async test(job) {
+    if (await recheck(h, job.data.claim)) return "the saved test passed";
+    queueChecks(h, job.data.claim); // models take over
+    return "the saved test failed";
+  },
+
+  async analytical(job) {
+    const claim = job.data.claim as string;
+    if (!graph.unchecked(h.db).includes(claim)) throw new queue.NoRetry("the claim no longer needs a check");
+    const since = lastResult(h);
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_argument", "submit_proof", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
+    const { id, report } = await agent(h, "analytical", { task: `Run the analytical check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, swap: job.attempts > 1 });
+    if (!wrote(h, claim, id, "argument", since)) gaveUp(h, job, `no analytical result was written (${report.slice(0, 120)})`);
+    return report.slice(0, 300);
+  },
+
+  async adversarial(job) {
+    const claim = job.data.claim as string;
+    if (!part(h, claim, "argument") || part(h, claim, "attempt") || !graph.unchecked(h.db).includes(claim)) throw new queue.NoRetry("the claim no longer needs an adversarial check");
+    const since = lastResult(h);
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
+    // Whichever model wrote the argument, the other one attacks it.
+    const m = h.config.models;
+    const model = part(h, claim, "argument")!.model === m.smart && m.smart !== m.small ? "small" : "smart";
+    const { id, report } = await agent(h, "adversarial", { task: `Run the adversarial check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, actions: allowedActions(h), model });
+    if (!wrote(h, claim, id, "attempt", since)) gaveUp(h, job, `no adversarial result was written (${report.slice(0, 120)})`);
+    return report.slice(0, 300);
+  },
+
+  // One discovery wave: a threat model for any target without one, then the passes, then a count of what was added.
+  async discover(job) {
+    const { run, wave, quiet } = job.data as { run: number; wave: number; quiet: number };
+    const ids: string[] = [];
+    for (const target of await allTargets(h)) {
+      const first: string[] = [];
+      if (!h.db.query("select 1 from threat_models where target = ?").get(target)) {
+        first.push(`pass:${run}:0:threat-model:${target}`);
+        queue.add(h.db, { id: first[0]!, name: "pass", data: { kind: "threat-model", target, wave }, priority: 3, attempts: 2 });
+      }
+      const passes = ["break-down", "explore", ...(wave === 1 ? ["basics"] : ["wildcard"]), "gap-pass"];
+      const these = passes.map((kind) => `pass:${run}:${wave}:${kind}:${target}`);
+      passes.forEach((kind, i) => queue.add(h.db, { id: these[i]!, name: "pass", data: { kind, target, wave }, priority: 4, attempts: 2, after: first }));
+      const risk = `pass:${run}:${wave}:set-risk:${target}`;
+      queue.add(h.db, { id: risk, name: "pass", data: { kind: "set-risk", target, wave }, priority: 4, attempts: 2, after: these });
+      ids.push(...first, ...these, risk);
+    }
+    const before = h.db.query<{ n: number }, []>("select count(*) n from claims").get()!.n;
+    queue.add(h.db, { id: `wave-end:${run}:${wave}`, name: "wave-end", data: { run, wave, quiet, before, ids }, priority: 4 });
+    return `wave ${wave}: ${ids.length} passes queued`;
+  },
+
+  async pass(job) {
+    const { kind, target, wave } = job.data as { kind: keyof typeof JOBS; target: string; wave: number };
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "add_claim", "set_risk", "write_threat_model", ...reading(h)];
+    // A different model does the same pass from one wave to the next. Different models find different branches.
+    const { report } = await agent(h, kind, { task: `Target: ${target}. This is discovery wave ${wave}.`, targets: [target], tools, swap: wave % 2 === 0 && kind !== "threat-model" });
+    if (report.startsWith("failed:")) throw new Error(report);
+    return report.slice(0, 300);
+  },
+
+  // Waits for the wave's passes, whatever became of them. Waves repeat until two in a row add nothing new.
+  async "wave-end"(job) {
+    const { run, wave, quiet, before, ids } = job.data as { run: number; wave: number; quiet: number; before: number; ids: string[] };
+    const open = ids.filter((id) => !["completed", "failed"].includes(h.db.query<{ state: string }, [string]>("select state from jobs where id = ?").get(id)?.state ?? "failed"));
+    if (open.length) {
+      queue.add(h.db, { id: `wave-end:${run}:${wave}:${Date.now()}`, name: "wave-end", data: job.data, priority: 4, delay: 5000 });
+      return `waiting for ${open.length} passes`;
+    }
+    const added = h.db.query<{ n: number }, []>("select count(*) n from claims").get()!.n - before;
+    if (h.db.query("select 1 from claims where origin = 'swarm' and base = 0 and id != ?").get(graph.TOP)) graph.discovered(h.db);
+    const stillQuiet = added ? 0 : quiet + 1;
+    if (stillQuiet < 2 && wave < MAX_WAVES) queue.add(h.db, { id: `discover:${run}:${wave + 1}`, name: "discover", data: { run, wave: wave + 1, quiet: stillQuiet }, priority: 2 });
+    queue.add(h.db, { id: `plan:${Date.now()}`, name: "plan", priority: 2 });
+    return `wave ${wave} added ${added} claims`;
+  },
+});

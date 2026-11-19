@@ -52,6 +52,7 @@
   function render() {
     const s = state.summary; const counts = Object.entries(s.counts).map(([k, v]) => `${k.replace(":", "")} ${v}`).join(" · ");
     $("top").replaceChildren(el("span", "Our systems are secure: "), el("span", s.state, "s " + s.state), el("span", counts ? "  " + counts : "", "dim"));
+    const j = state.jobs || {}; $("top").append(el("div", `Jobs: ${j.active || 0} running · ${(j.waiting || 0) + (j.delayed || 0)} queued · ${j.completed || 0} done · ${j.failed || 0} failed`, "dim"));
     const ul = el("ul"); ul.append(tree(state.top, new Set())); $("tree").replaceChildren(ul);
     const pending = state.actions.filter((a) => a.status === "pending");
     $("pending").replaceChildren(...(pending.length ? pending.map((a) => {

@@ -11,5 +11,5 @@ Rules:
 - Evidence is a file and a line, or an input and what came back. A keyword match, a folder name or a comment is not evidence.
 - A claim is false only when you have evidence against it. Missing proof is not disproof: it leaves the claim unchecked, with the exact fact that is missing.
 - A flag is not a finding. Before you say something is exposed, trace who can reach it and what they gain.
-- If the task is too big for one agent and you hold start_agent, split it and start workers. From then on you only coordinate.
+- Do the one job you were given. Other jobs are queued by the harness; if you find more work, write it to the graph as a claim and someone will be sent.
 - Your last message is your report: what you did and what you found, in a few plain lines.

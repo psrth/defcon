@@ -1,7 +1,7 @@
 // The tools the harness itself gives agents. Every call is checked against the agent's permissions first.
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { type Agent, type Harness, type Role, acquire, release, start, trace } from "./agents.ts";
+import { type Agent, type Harness, type Role, trace } from "./agents.ts";
 
 export type Tool = {
   name: string;
@@ -60,46 +60,6 @@ const LIMIT = 40_000;
 const clip = (s: string) => (s.length > LIMIT ? s.slice(0, LIMIT) + `\n[cut: ${s.length - LIMIT} more characters]` : s);
 
 export const tools: Tool[] = [
-  {
-    name: "start_agent",
-    description:
-      "Start one agent under you, wait for it to finish, and get its report. You can only pass on tools, targets, actions and budget that you hold yourself. Call it several times at once to run agents side by side.",
-    parameters: object(
-      {
-        role: { type: "string", enum: ["coordinator", "worker"] },
-        model: { type: "string", enum: ["smart", "small"], description: "smart where reasoning is needed, small everywhere else" },
-        skill: text("the name of a skill in swarm/skills that says how to do this kind of work"),
-        task: text("exactly what this agent should do"),
-        tools: list("the tools it may use. Leave out to pass on all of yours"),
-        targets: list("the paths under targets/ it may see. Leave out to pass on all of yours"),
-        actions: list("the kinds of action it may ask for. Leave out for none"),
-        budget: { type: "number", description: "the most it may spend, in US dollars" },
-      },
-      ["role", "model", "task", "budget"],
-    ),
-    roles: ["leader", "coordinator", "worker"],
-    async run(h, a, args) {
-      if (a.role === "leader" && args.role !== "coordinator") throw new Error("the leader starts coordinators only");
-      // A worker with too much to do becomes a coordinator. It is never both at once.
-      if (a.role === "worker") h.db.run("update agents set role = 'coordinator' where id = ?", [a.id]);
-      const permissions = { tools: args.tools ?? a.permissions.tools, targets: args.targets ?? a.permissions.targets, actions: args.actions ?? [], budget: Number(args.budget) };
-      const want = {
-        role: args.role as Role,
-        model: args.model,
-        prompt: [await prompt(h, args.role, args.skill), h.context?.(permissions.targets)].filter(Boolean).join("\n\n"),
-        task: String(args.task),
-        permissions,
-      };
-      // While this agent waits for its child it does not hold a place, so a deep tree cannot block itself.
-      release(h);
-      try {
-        const child = await start(h, a, want);
-        return `${child.id} reported:\n${child.report}`;
-      } finally {
-        await acquire(h);
-      }
-    },
-  },
   {
     name: "shell",
     description: "Run a shell command inside your sandbox. Your targets are mounted read-only under /targets. Work in /work. Packages install from the usual registries; nothing else on the internet is reachable.",
