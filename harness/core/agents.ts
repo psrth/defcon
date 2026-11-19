@@ -7,13 +7,13 @@ import type { Config } from "./config.ts";
 import { spentBy } from "./spend.ts";
 import type { Tool } from "./tools.ts";
 
+// A reader reads one change and marks claims; it has no sandbox and can never act. A worker does one job in a sandbox.
 // "test" is not an agent with a model: it is a saved test, re-run as plain code in a sandbox.
-export type Role = "leader" | "coordinator" | "worker" | "test";
+export type Role = "reader" | "worker" | "test";
 export type Permissions = { tools: string[]; targets: string[]; actions: string[]; budget: number };
 export type Agent = {
   id: string;
   token: string;
-  parent: string | null;
   role: Role;
   model: "smart" | "small";
   prompt: string;
@@ -36,8 +36,6 @@ export type Harness = {
   context?: (targets: string[]) => string; // what earlier agents recorded about these targets, added to a new agent's prompt
   executors: Map<string, (args: any) => Promise<string>>; // what carries out an action once it is allowed
   waiting: Map<string, (report: string) => void>;
-  free: number; // agents that may still start
-  queue: (() => void)[];
 };
 
 const LIFETIME = 30 * 60_000;
@@ -47,7 +45,6 @@ export function init(db: Database) {
   db.exec(`create table if not exists agents (
     id text primary key,
     token text not null unique,
-    parent text references agents(id),
     role text not null,
     model text not null,
     prompt text not null,
@@ -75,52 +72,26 @@ export async function trace(h: Harness, id: string, entry: object) {
   await appendFile(join(h.root, "data/traces", `${id}.jsonl`), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
 }
 
-// What an agent has used: its own spend, plus what each child was given, or what it spent once it has finished.
-function used(db: Database, id: string): number {
-  const children = db.query<{ id: string; status: string; permissions: string }, [string]>("select id, status, permissions from agents where parent = ?").all(id);
-  return spentBy(db, id) + children.reduce((sum, c) => sum + (c.status === "running" ? JSON.parse(c.permissions).budget : used(db, c.id)), 0);
-}
-export const remaining = (db: Database, a: Agent) => a.permissions.budget - used(db, a.id);
-
-const within = (path: string, roots: string[]) => roots.some((r) => path === r || path.startsWith(r + "/"));
-
-// Whoever starts an agent can only pass on a subset of its own permissions.
-function narrow(db: Database, parent: Agent, want: Permissions) {
-  const extra = (kind: "tools" | "actions") => want[kind].filter((x) => !parent.permissions[kind].includes(x));
-  for (const kind of ["tools", "actions"] as const) if (extra(kind).length) throw new Error(`you cannot grant ${kind} you do not hold: ${extra(kind).join(", ")}`);
-  const outside = want.targets.filter((t) => !within(t, parent.permissions.targets));
-  if (outside.length) throw new Error(`you cannot grant targets you do not hold: ${outside.join(", ")}`);
-  // A parent keeps a tenth of what it has left, so it can still read the reports of the agents it starts.
-  const most = remaining(db, parent) * 0.9;
-  if (!(want.budget > 0) || want.budget > most) throw new Error(`budget must be above 0 and at most $${most.toFixed(2)}: you must keep a tenth of what you have left for yourself`);
-}
-
-export const acquire = (h: Harness) => (h.free > 0 ? void h.free-- : new Promise<void>((go) => h.queue.push(go)));
-export const release = (h: Harness) => (h.queue.length ? h.queue.shift()!() : void h.free++);
+export const remaining = (db: Database, a: Agent) => a.permissions.budget - spentBy(db, a.id);
 
 // Starts an agent and waits for its report.
 export async function start(
   h: Harness,
-  parent: Agent | null,
   want: { role: Role; model: "smart" | "small"; prompt: string; task: string; permissions: Permissions },
 ): Promise<{ id: string; report: string }> {
   want.permissions.targets = want.permissions.targets.map((t) => t.replace(/^\/*(targets\/)?|\/+$/g, ""));
   if (want.permissions.targets.some((t) => t.split("/").includes(".."))) throw new Error("a target cannot contain ..");
-  if (parent) narrow(h.db, parent, want.permissions);
   const id = `${want.role}-${crypto.randomUUID().slice(0, 8)}`;
   const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
   const sandboxed = (want.role === "worker" || want.role === "test") && h.adapters.length > 0;
   if (want.role === "test" && !sandboxed) throw new Error("a saved test only runs in a sandbox");
-  h.db.run("insert into agents (id, token, parent, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-    id, token, parent?.id ?? null, want.role, want.model, want.prompt, want.task, JSON.stringify(want.permissions), sandboxed ? 1 : 0,
+  h.db.run("insert into agents (id, token, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, ?, ?, ?, ?)", [
+    id, token, want.role, want.model, want.prompt, want.task, JSON.stringify(want.permissions), sandboxed ? 1 : 0,
   ]);
-  await trace(h, id, { kind: "start", parent: parent?.id ?? null, role: want.role, model: want.model, task: want.task, permissions: want.permissions });
-  await acquire(h);
+  await trace(h, id, { kind: "start", role: want.role, model: want.model, task: want.task, permissions: want.permissions });
   let stop = () => {};
   let report: string;
   try {
-    // An agent whose starter has gone has nobody to report to, so it does not run.
-    if (parent && find(h.db, "id", parent.id)?.status !== "running") throw new Error("the agent that started this one has stopped");
     const done = new Promise<string>((resolve) => h.waiting.set(id, resolve));
     let alive: () => Promise<boolean>;
     if (sandboxed) {
@@ -150,9 +121,8 @@ export async function start(
       alive = async () => proc.exitCode === null;
       stop = () => proc.kill();
     }
-    // Only a sandbox has a time limit. A leader or coordinator spends its time waiting for the agents under it.
     const watch = (async () => {
-      for (const until = Date.now() + LIFETIME; !sandboxed || Date.now() < until; await Bun.sleep(1000)) if (!(await alive())) return "failed: the agent stopped without a report";
+      for (const until = Date.now() + LIFETIME; Date.now() < until; await Bun.sleep(1000)) if (!(await alive())) return "failed: the agent stopped without a report";
       return "failed: the agent ran out of time";
     })();
     report = await Promise.race([done, watch]);
@@ -161,13 +131,8 @@ export async function start(
   } finally {
     h.waiting.delete(id);
     stop();
-    release(h);
   }
   h.db.run("update agents set status = ?, report = ? where id = ?", [report.startsWith("failed:") ? "failed" : "done", report, id]);
-  // Anything this agent started and left running is stopped with it.
-  for (const child of h.db.query<{ id: string }, [string]>("select id from agents where parent = ? and status = 'running'").all(id)) {
-    h.waiting.get(child.id)?.("failed: the agent that started this one has stopped");
-  }
   await trace(h, id, { kind: "end", report });
   return { id, report };
 }

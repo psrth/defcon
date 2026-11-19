@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { decide } from "./actions.ts";
 import type { Harness } from "./agents.ts";
 import * as graph from "./graph.ts";
+import * as queue from "./queue.ts";
 
 export function serve(h: Harness, port: number) {
   const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -25,6 +26,7 @@ export function serve(h: Harness, port: number) {
           claims: claims.map((c) => ({ ...c, state: graph.state(h.db, c.id, now) })),
           links: h.db.query("select parent, child, control from links").all(),
           actions: h.db.query("select * from actions order by id desc limit 200").all(),
+          jobs: queue.counts(h.db),
           corrections: h.db.query("select * from corrections order by at desc").all(),
         });
       }

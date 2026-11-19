@@ -124,38 +124,49 @@ The second row is the useful one. The analysis was right about the handler and w
 
 There are three foundation units of the system:
 
-- **Swarms**: a tree of agents.
-  - **Leader**: exactly one. It is always invoked by the event stream, never by a person. It reads each incoming change and decides which claims are out of date. It checks no claims itself.
-  - **Coordinator**: has agents reporting to it. Does no work itself.
-  - **Worker**: does the work, and reports to whoever started it.
+- **Swarms**: a queue of jobs, and agents that each do one.
+  - **The queue** is code. It decides what work exists, in what order, and how much runs at once. No model runs it.
+  - **A job** is one piece of work on one thing: read a change, run one discovery pass on a target, run the analytical check on a claim, run the adversarial check on it, or re-run its saved test.
+  - **A worker** is one agent doing one job in a sandbox. It writes its result to the graph and ends.
+  - **A reader** is the one agent that reads a change from outside. It can mark claims as out of date and do nothing else.
 
-  An agent is a coordinator or a worker, never both at once. A worker with too much to do becomes a coordinator and starts its own workers. Smart (expensive) models go where reasoning is needed, cheap models everywhere else, and plain code wherever a saved test will do. Agents do not message each other: each one reserves a claim, checks it, and writes the result to the graph, where the others can read it. The base prompt for each role lives in one folder.
-- **Events**: incoming streams that are always monitored, with a filter on top. The filter is code. It marks the claims that depend on the event as unchecked. The leader is then invoked, reads the change, and marks any other claims it affects. The leader can add to what the filter marked, never remove from it.
-  E.g. a push adds `export.ts`, a new route that returns invoices. No claim depends on that file yet, so the filter marks nothing. The leader reads the diff and marks "a customer can read only their own invoices" as unchecked.
+  The queue works the way a job queue such as BullMQ does:
+  - Every job has a fixed id, e.g. `adversarial:<claim>`, so the same work is never queued twice.
+  - At most `max_agents` jobs run at once.
+  - Jobs run in order of priority: a claim that only needs its second check first, then claims the target itself can settle, then by risk.
+  - A failed job is retried after a wait. A job only counts as done if the graph shows the result it was meant to write.
+  - A job can wait on another. The adversarial check waits for the analytical one.
+  - When the month's spend limit is reached, the queue pauses.
+
+  Smart (expensive) models go where reasoning is needed, cheap models everywhere else, and plain code wherever a saved test will do. Agents do not message each other: each one writes its result to the graph, where the others can read it. The base prompt for each role lives in one folder.
+  E.g. a claim goes out of date. The queue adds `test:<claim>`, which re-runs its saved test as code. The test fails, so the queue adds `analytical:<claim>` and `adversarial:<claim>`, and the second waits for the first.
+- **Events**: incoming streams that are always monitored, with a filter on top. The filter is code. It marks the claims that depend on the event as unchecked. A reader then reads the change and marks any other claims it affects. The reader can add to what the filter marked, never remove from it.
+  E.g. a push adds `export.ts`, a new route that returns invoices. No claim depends on that file yet, so the filter marks nothing. The reader reads the diff and marks "a customer can read only their own invoices" as unchecked.
   Events include: a push to a target repo, a new access key, a package update, a login from a new device, a TTL running out, or defcon starting for the first time.
 - **MCP**: all tooling is done via MCP. Defcon names no connectors. You plug in the MCP servers for the systems you run. Defcon puts an adapter in front of each one. The adapter decides which of its tools each agent may call, and gives every agent its own token.
   E.g. an MCP server for your code host, one for your cloud account, one for the chat tool where alerts should go.
 
 #### People do not talk to the swarm
 
-The leader is not built for people to talk to, and defcon has no chat. People have two ways in, and both read the same local SQLite database:
+No agent is built for people to talk to, and defcon has no chat. People have two ways in, and both read the same local SQLite database:
 
 - **A local web dashboard**, served by the harness. It shows the graph, and it is where approvals and corrections are recorded.
 - **Your own agent.** For anything deeper, you run your own agent and it reads what the harness stores in `data/`.
 
 E.g. you ask your coding agent "is anything wrong?". It reads `data/defcon.db` and answers: "The top claim is false. One high-risk claim is false: the ci-deploy key has admin access."
 
-### 3. Permissions flow down. Credentials never leave the harness.
+### 3. Code sets the permissions. Credentials never leave the harness.
 
 - Every agent has a set of permissions: which tools, which targets, which kinds of action, and how much budget.
-- Whoever starts an agent decides its permissions, and can only pass on a subset of its own. The harness enforces this, so even an agent that has been tricked cannot grant more than it holds.
-- The top of the tree comes from your config. Agents only ever narrow it.
+- The harness sets an agent's permissions when it starts the job, from the kind of job and your config. No agent chooses another agent's permissions, so an agent that has been tricked has nothing to grant.
+- A job gets the least it needs: only the target its claim is about, only the tools its kind of work uses, and a fixed budget.
 - Merged code in `targets/` is inside text. Everything else is outside text: an open pull request, a package, a log. Once an agent has read outside text, it can no longer ask for actions that change something.
 
 ```
-Coordinator   read repo · read cloud · run code · ask for actions · $20
-└─ Worker     read repo · $2
-   └─ Worker  read src/billing · $0.30
+reader        read the graph · mark claims · $0.50
+analytical    read billing-api · submit an argument · $0.50
+adversarial   read and run billing-api · submit an attempt · ask for actions · $1.50
+saved test    run one command against billing-api · no model
 ```
 
 - Agents never hold credentials. Your MCP servers run next to the harness, outside every sandbox, and keep their own credentials. An agent holds only a token for the adapter, and that token works for one agent, its tools and its job.
@@ -203,7 +214,7 @@ defcon/
   targets/           What defcon protects. Clone your repos here. Not committed
 
   swarm/             How the agents think              <- customize
-    prompts/         Base prompts for the leader, coordinators and workers
+    prompts/         Base prompts for the reader and the workers
     skills/          How to do each kind of work
     claims/          Kinds of claim, default TTLs, test inputs
 
@@ -244,7 +255,7 @@ defcon/
 4. Write `defcon.yaml`.
 5. Run `bun start`.
 
-There is no CLI and no chat. Defcon is a server. `bun start` brings up the harness and its local dashboard, and emits a "first start" event. That event invokes the leader, and the first audit begins.
+There is no CLI and no chat. Defcon is a server. `bun start` brings up the harness and its local dashboard, and emits a "first start" event. That event puts the first discovery wave on the queue, and the first audit begins.
 
 The config that setup writes:
 
@@ -307,7 +318,7 @@ agent   > Cloned it into targets/billing-api
 agent   > Which model key do you have?
 you     > An OpenRouter key.
 agent   > Wrote defcon.yaml. Running: bun start
-harness > Started. Event: first start. Leader invoked.
+harness > Started. Event: first start. Discovery wave 1 queued.
 harness > Top claim: "Our systems are secure" - unchecked
 harness > First audit: wave 1 found 300 claims, wave 2 found 120, wave 6 found 0
 harness > 412 true · 2 false · 26 unchecked
@@ -326,7 +337,7 @@ agent > 440 claims · 440 true · 0 false · 0 unchecked · 14 base assumptions
 agent > The last hour, from data/traces/:
 agent >   14:02  Push to billing-api: 3 claims unchecked, re-checked by code, true
 agent >   14:20  TTL on "no suspicious activity": re-checked by code, true
-agent >   14:31  Push to docs/: read by the leader, no claim affected
+agent >   14:31  Push to docs/: read by a reader, no claim affected
 agent > 3 kinds of action are still in shadow mode. Want the record?
 ```
 
@@ -336,7 +347,7 @@ agent > 3 kinds of action are still in shadow mode. Want the record?
 event   : IAM issued a new access key (analytics-vendor)
 claim   : Only the billing service can read customer PII - unchecked
 top     : Our systems are secure - unchecked
-leader  : Invoked by the event. Started 1 coordinator and 2 workers
+queue   : mark, then analytical and adversarial for that claim
 worker A, analytical : The key's policy allows reading the customers table
 worker B, proved     : The policy simulator confirms it
 claim   : False, high risk. Counterexample stored
@@ -362,7 +373,7 @@ The repo is customization first. One file, `AGENTS.md`, explains how to change a
 | How much defcon may spend in a month | `defcon.yaml` |
 | Which actions are in shadow mode, need approval, or run automatically | `defcon.yaml` |
 | What is protected | `targets/` |
-| How the leader, coordinators and workers behave | `swarm/prompts/` |
+| How the reader and the workers behave | `swarm/prompts/` |
 | How a kind of work is done, e.g. the gap pass | `swarm/skills/` |
 | Your own threat models: new kinds of claim | `swarm/claims/` |
 | Refresh cadences: how long a claim stays true | `swarm/claims/` |
@@ -409,7 +420,7 @@ Agents on different machines never talk to each other. Wherever a worker runs, i
 Once the first audit is done, this is the whole lifecycle:
 
 1. **Something changes.** An event arrives (a push, a new key, a package update, a suspicious login), or a TTL runs out.
-2. **Claims are marked unchecked.** The filter marks the claims that depend on the change. The leader reads the change and marks any others. Most events touch nothing.
+2. **Claims are marked unchecked.** The filter marks the claims that depend on the change. A reader reads the change and marks any others. Most events touch nothing.
    E.g. a push that edits `refunds.ts` makes one claim unchecked. A push that edits the readme makes none.
 3. **The cheapest thing that can re-check it does.** First the saved test, as code. Then a small model. Then a smart model.
 4. **The claim is true or false again.** If false, the counterexample is stored, the risk is set, and an owner is suggested from who owns the code.
@@ -440,7 +451,7 @@ What defcon does unprompted:
 | **A claim's risk** | high, medium, low |
 | **A claim stores** | evidence, history, dependencies, a TTL or trigger |
 | **Methods** | analytical, adversarial, proved |
-| **The swarm** | harness, leader, coordinator, worker |
+| **The swarm** | harness, queue, job, reader, worker |
 | **Control** | event, permissions, shadow mode, trace |
 
 #### What defcon will not do

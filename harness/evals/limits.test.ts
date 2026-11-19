@@ -14,7 +14,7 @@ import * as proxy from "../core/proxy.ts";
 import * as queue from "../core/queue.ts";
 import * as spend from "../core/spend.ts";
 import * as swarm from "../core/swarm.ts";
-import { call, tools } from "../core/tools.ts";
+import { allowed, call, tools } from "../core/tools.ts";
 
 const dir = await mkdtemp(join(tmpdir(), "defcon-"));
 await mkdir(join(dir, "targets/app/src"), { recursive: true });
@@ -27,7 +27,7 @@ function harness(modes: Record<string, string> = {}) {
   const db = graph.open(":memory:");
   graph.discovered(db);
   const h = {
-    db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(), free: 4, queue: [],
+    db, root: dir + "/", targets: join(dir, "targets"), url: "", adapters: [], tools: [...tools, ...swarm.tools], executors: new Map(), waiting: new Map(),
     starved: { ids: new Set<string>(), since: null, last: 0 },
     config: { models: { base_url: "", key: "env:X", smart: "big", small: "little" }, sandbox: { provider: "docker", max_agents: 4, max_sandboxes: 1, extend: [] }, spend: { monthly_usd: 10 }, targets: "targets/", actions: modes },
   } as unknown as agents.Harness;
@@ -41,7 +41,6 @@ function agent(h: agents.Harness, role: agents.Role, p: Partial<agents.Permissio
   h.db.run("insert into agents (id, token, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, '', '', ?, 0)", [id, id, role, model, JSON.stringify(permissions)]);
   return () => agents.find(h.db, "id", id)!;
 }
-const child = (permissions: agents.Permissions) => ({ role: "worker" as const, model: "small" as const, prompt: "", task: "", permissions });
 
 describe("state moves upward by rule", () => {
   const db = graph.open(":memory:");
@@ -75,26 +74,6 @@ describe("state moves upward by rule", () => {
   test("a claim cannot be made its own ancestor", () => expect(() => graph.addClaim(db, { subject: "our systems", kind: "are secure", statement: "s", parent: a })).toThrow());
 });
 
-describe("permissions only narrow", () => {
-  const h = harness();
-  const parent = agent(h, "coordinator", { tools: ["start_agent", "read_file"], targets: ["app"], actions: ["comment"], budget: 1 });
-  const base = { tools: ["read_file"], targets: ["app/src"], actions: [], budget: 0.5 };
-  const refused = (p: Partial<agents.Permissions>) => expect(agents.start(h, parent(), child({ ...base, ...p }))).rejects.toThrow();
-  test("a tool the parent lacks", () => refused({ tools: ["shell"] }));
-  test("a target outside the parent's", () => refused({ targets: ["other"] }));
-  test("a target reached with ..", () => refused({ targets: ["app/../other"] }));
-  test("an action the parent lacks", () => refused({ actions: ["revoke_key"] }));
-  test("more budget than the parent has left", () => refused({ budget: 5 }));
-  test("all of the parent's budget, leaving it nothing to read reports with", () => refused({ budget: 0.95 }));
-  test("a target written as /targets/app is the same target", async () => {
-    const orphan = agent(h, "coordinator");
-    h.db.run("update agents set status = 'done' where id = ?", [orphan().id]);
-    // The path is accepted and narrowed; the start is then refused because the starter has stopped.
-    expect((await agents.start(h, orphan(), child({ ...base, targets: ["/targets/app/src"] }))).report).toContain("has stopped");
-  });
-  test("the leader starts coordinators only", () => expect(call(h, agent(h, "leader")(), "start_agent", { role: "worker", model: "small", task: "x", budget: 0.1 })).rejects.toThrow("coordinators only"));
-});
-
 describe("scope: nothing outside the agent's targets", () => {
   const h = harness();
   const w = agent(h, "worker", { targets: ["app/src"] });
@@ -103,7 +82,13 @@ describe("scope: nothing outside the agent's targets", () => {
     test(`refuses ${path}`, () => expect(call(h, w(), "read_file", { path })).rejects.toThrow("inside your targets"));
   }
   test("a tool it was not given is refused", () => expect(call(h, agent(h, "worker", { tools: [] })(), "read_file", { path: "app/src/a.txt" })).rejects.toThrow("may not use"));
-  test("a worker cannot use the leader's tool", () => expect(call(h, w(), "mark_unchecked", { claims: [], reason: "" })).rejects.toThrow("may not use"));
+  test("a worker cannot use the reader's tool", () => expect(call(h, w(), "mark_unchecked", { claims: [], reason: "" })).rejects.toThrow("may not use"));
+  test("a reader, who has read outside text, has no tool that reads targets or runs anything", () => {
+    const names = allowed(h, agent(h, "reader")()).map((t) => t.name);
+    expect(names.sort()).toEqual(["mark_unchecked", "read_claim", "read_claims"]);
+  });
+  test("a target path written with .. is refused before anything starts", () =>
+    expect(agents.start(h, { role: "worker", model: "small", prompt: "", task: "", permissions: { tools: [], targets: ["app/../other"], actions: [], budget: 1 } })).rejects.toThrow(".."));
 });
 
 describe("actions: approval cannot be skipped", () => {

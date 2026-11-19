@@ -10,7 +10,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 |---|---|---|
 | `defcon.yaml` | Models, sandboxes, permissions, kinds of action | Yes |
 | `targets/` | What defcon protects. Repos are cloned here | Add or remove targets |
-| `swarm/prompts/` | Base prompts for the leader, coordinators and workers | Yes |
+| `swarm/prompts/` | Base prompts for the reader and the workers | Yes |
 | `swarm/skills/` | How to do each kind of work | Yes |
 | `swarm/claims/` | Kinds of claim, default TTLs, test inputs | Yes |
 | `connect/events/` | Incoming streams, and the filters on top | Yes |
@@ -22,6 +22,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 
 ## Common changes
 
+- **Change which model or budget a kind of job gets.** Edit the `JOBS` table at the top of the jobs section in `harness/core/swarm.ts`. The analytical and adversarial checks must stay on different models.
 - **Use a different model.** Edit `models` in `defcon.yaml`: the base URL, where the token lives, the smart model and the small model.
 - **Protect another repo.** Clone it into `targets/`.
 - **Change the limits.** Edit `spend` and `sandbox` in `defcon.yaml`: the monthly spend, and how many agents and sandboxes run at once.
@@ -43,10 +44,10 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
   env:
     CLOUD_TOKEN: env:CLOUD_TOKEN              # where the token lives, never the token
   tools:
-    get_pull_request: { roles: [leader, worker], outside: true }    # returns text from outside
+    get_pull_request: { roles: [worker], outside: true }            # returns text from outside
     simulate_policy:  { roles: [worker], proof: true }              # its result can prove a claim
     revoke_key:                                                     # changes something
-      roles: [coordinator]
+      roles: [worker]
       action: revoke_key                                            # the kind of action in defcon.yaml
       lock: { account: prod }                                       # arguments an agent cannot choose
   ```

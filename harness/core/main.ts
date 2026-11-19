@@ -12,6 +12,7 @@ import * as events from "./events.ts";
 import * as graph from "./graph.ts";
 import { connect } from "./mcp.ts";
 import * as proxy from "./proxy.ts";
+import * as queue from "./queue.ts";
 import { serve } from "./server.ts";
 import * as spend from "./spend.ts";
 import * as swarm from "./swarm.ts";
@@ -40,13 +41,12 @@ const h: agents.Harness = {
   tools: [],
   executors: new Map(),
   waiting: new Map(),
-  free: config.sandbox.max_agents,
-  queue: [],
 };
 agents.init(db);
 spend.init(db);
 actions.init(h);
 swarm.init(h);
+queue.init(db);
 h.tools = [...tools, ...swarm.tools, ...(await connect(h))];
 
 serve(h, host, PORTS.api);
@@ -73,4 +73,15 @@ if (await gvisor()) {
 
 const modes = Object.entries(config.actions).map(([a, m]) => `${a}: ${m}`).join(", ");
 console.log(`harness : started. Dashboard: http://127.0.0.1:${PORTS.dashboard}. Actions: ${modes || "none"}`);
+// The queue does the orchestration: at most max_agents jobs at once, and nothing new once the month's limit is spent.
+let warned = false;
+queue.run(db, swarm.processors(h), {
+  concurrency: () => config.sandbox.max_agents,
+  paused: () => {
+    const over = spend.spentThisMonth(db) >= config.spend.monthly_usd;
+    if (over && !warned) console.log("harness : the monthly spend limit is reached. No new job starts, and the claims not reached stay unchecked.");
+    return (warned = over);
+  },
+  onEnd: (job, state, result) => console.log(`job     : ${job.id.slice(0, 70)} - ${state}${state === "completed" ? "" : `: ${result.slice(0, 120)}`}`),
+});
 await events.run(h, swarm.ttlSeconds(config.discover_every));
