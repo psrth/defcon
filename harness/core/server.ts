@@ -23,12 +23,15 @@ export function serve(h: Harness, hostname: string, port: number) {
       if (path === "/me") return json({ id: a.id, role: a.role, model: a.model, prompt: a.prompt, task: a.task, sandbox: !!a.sandboxed });
       if (a.role === "test" && path !== "/done") return json({ error: "a saved test has no tools and no model" }, 403);
       if (path === "/tools") return json(allowed(h, a).map(({ name, description, parameters }) => ({ name, description, parameters })));
+      // A request can come from anything inside the sandbox, not only the agent program, so its body is not trusted to parse.
+      const body = async () => (await req.json().catch(() => null)) as Record<string, unknown> | null;
       if (path === "/tool") {
-        const { name, arguments: args } = (await req.json()) as { name: string; arguments: unknown };
-        return call(h, a, name, args).then((text) => json({ text }), (e) => json({ error: (e as Error).message }, 400));
+        const sent = await body();
+        if (typeof sent?.name !== "string") return json({ error: "send JSON with a tool name and its arguments" }, 400);
+        return call(h, a, sent.name, sent.arguments).then((text) => json({ text }), (e) => json({ error: (e as Error).message }, 400));
       }
       if (path === "/done") {
-        h.waiting.get(a.id)?.(String(((await req.json()) as { report: unknown }).report));
+        h.waiting.get(a.id)?.(String((await body())?.report ?? "(the agent finished without a report)"));
         return json({ ok: true });
       }
       if (path === "/v1/chat/completions") return gateway(h, a, req);
@@ -44,7 +47,9 @@ async function gateway(h: Harness, a: Agent, req: Request): Promise<Response> {
   if (remaining(h.db, a) <= 0) return refuse("this agent's budget is spent");
 
   const m = h.config.models;
-  const body = { ...((await req.json()) as object), model: m[a.model], stream_options: { include_usage: true }, usage: { include: true } };
+  const sent = await req.json().catch(() => null);
+  if (!sent || typeof sent !== "object") return json({ error: { message: "send a JSON chat completion request" } }, 400);
+  const body = { ...(sent as object), model: m[a.model], stream_options: { include_usage: true }, usage: { include: true } };
   // The provider being unreachable is the agent's problem to retry, never a reason for the harness to stop.
   const res = await fetch(`${m.base_url.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
