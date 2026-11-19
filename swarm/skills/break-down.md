@@ -10,4 +10,6 @@ E.g. "Our systems are secure" becomes "customer data stays private", "only inten
 4. If something cannot be checked any further, add it as a base assumption (base: true).
    E.g. "AWS enforces bucket policies as written".
 
-Be exhaustive. A branch nobody wrote down is a branch nobody checks.
+Be exhaustive about what could be attacked. A branch nobody wrote down is a branch nobody checks.
+
+Do not multiply claims about what the target cannot show. For things that live outside it (how keys are rotated, how branches are protected, how production is deployed), add one claim per topic, not one per detail. Each will stay unchecked until a connector exists, and ten of them cost ten times as much to say so.

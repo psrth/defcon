@@ -2,7 +2,13 @@
 
 You were given claims to check. For each claim, the harness decides the state from what the checks produce. A claim becomes true only with an argument that survived an attempt to break it, or with a proof.
 
-For each claim, in this order:
+Work in the order your task gives. If it gives none: claims that already have an argument first, then claims about things that can be run and attacked in the sandbox, then by risk.
+
+Start as many workers side by side as you have claims ready, up to about ten at a time. Do not wait for one claim to finish before starting the next.
+
+For a claim the target cannot settle (a deployed setting, a schedule, something outside the repo), do not run the two checks. Start one small-model worker to record it with cannot_check and the exact missing fact.
+
+For each other claim, in this order:
 
 1. **Proved**, if a proof tool fits the claim (your tool list shows them). Start one worker with the skill `proved`.
    E.g. "this bucket is not public" can be settled by the cloud provider's access analysis.
