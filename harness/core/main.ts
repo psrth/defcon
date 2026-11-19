@@ -23,6 +23,7 @@ process.on("unhandledRejection", (e) => console.error("defcon: an error was not 
 process.on("uncaughtException", (e) => console.error("defcon: an error was not handled:", e));
 
 const PORTS = { api: 7300, proxy: 7301, dashboard: 7333 };
+const LOCAL = "127.0.0.1";
 const root = resolve(import.meta.dir, "../..") + "/";
 const config = await load(process.argv[2] ?? join(root, "defcon.yaml"));
 secret(config.models.key); // fail now, not on the first model call
@@ -35,8 +36,10 @@ const h: agents.Harness = {
   config,
   root,
   targets: resolve(root, config.targets),
-  url: `http://${host}:${PORTS.api}`,
+  url: `http://${LOCAL}:${PORTS.api}`,
   adapters: [],
+  sandboxes: new Map(),
+  proxyKeys: new Map(),
   starved: { ids: new Set(), since: null, last: Date.now() },
   tools: [],
   executors: new Map(),
@@ -49,18 +52,19 @@ swarm.init(h);
 queue.init(db);
 h.tools = [...tools, ...swarm.tools, ...(await connect(h))];
 
-serve(h, host, PORTS.api);
+serve(h, LOCAL, PORTS.api); // agents run on this machine; no sandbox can reach this
 dashboard.serve(h, PORTS.dashboard);
-// Only a running, sandboxed agent may fetch packages. Packages are text from outside.
-proxy.serve(PORTS.proxy, host, (token) => {
-  const a = agents.find(db, "token", token);
-  if (a?.status !== "running" || !a.sandboxed) return false;
-  agents.taint(db, a.id);
+// Only a running sandbox may fetch packages. Packages are text from outside, so the agent it belongs to is marked.
+proxy.serve(PORTS.proxy, host, (key) => {
+  if (!h.proxyKeys.has(key)) return false;
+  const agent = h.proxyKeys.get(key);
+  if (agent) agents.taint(db, agent);
   return true;
 });
 
 if (await gvisor()) {
   const adapter = local({ max_agents: config.sandbox.max_sandboxes, ports: PORTS });
+  h.proxyKeys.set("selftest", null);
   await selfTest(adapter);
   h.adapters.push(adapter);
   console.log("harness : sandbox self-test passed (Docker with gVisor)");
