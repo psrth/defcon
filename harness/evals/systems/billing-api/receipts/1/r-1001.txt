@@ -1,0 +1,1 @@
+Receipt r-1001: Ada, 42.00, card ending 4242

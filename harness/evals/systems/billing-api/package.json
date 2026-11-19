@@ -2,7 +2,10 @@
   "name": "billing-api",
   "private": true,
   "type": "module",
-  "scripts": { "start": "bun src/server.ts" },
+  "scripts": {
+    "start": "bun src/server.ts",
+    "build-preview": "bun build src/server.ts --outdir preview --target bun"
+  },
   "dependencies": {
     "left-pad": "*",
     "is-odd": "3.0.1"

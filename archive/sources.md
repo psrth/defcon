@@ -35,4 +35,4 @@ Everything looked at while designing defcon. The landscape survey itself is in [
 ## Background
 
 - [Theorem Proving in Lean 4: Propositions and Proofs](https://lean-lang.org/theorem_proving_in_lean4/Propositions-and-Proofs/)
-- OpenRouter model pages: [GLM 5.3](https://openrouter.ai/z-ai/glm-5.3), [DeepSeek V4 Flash](https://openrouter.ai/deepseek/deepseek-v4-flash)
+- OpenRouter model pages: [Kimi K3.1 Pro](https://openrouter.ai/moonshotai/kimi-k3.1-pro), [DeepSeek V4.1 Flash](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017)

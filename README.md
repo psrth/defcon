@@ -252,8 +252,8 @@ The config that setup writes:
 models:
   base_url: https://openrouter.ai/api/v1
   key: env:OPENROUTER_API_KEY     # where the token lives
-  smart: z-ai/glm-5.3
-  small: deepseek/deepseek-v4-flash
+  smart: moonshotai/kimi-k3.1-pro
+  small: deepseek/deepseek-v4.1-flash-1017
 
 sandbox:
   provider: docker                # local Docker, with gVisor as the runtime
@@ -262,7 +262,7 @@ sandbox:
   extend: []                      # adapters for more machines, tried in order
 
 spend:
-  monthly_usd: 100                # the swarm stops when this is spent
+  monthly_usd: 50                 # the swarm stops when this is spent
 
 targets: targets/                 # everything in here is in scope
 discover_every: 7d                # how often the discovery waves run again
@@ -427,7 +427,7 @@ What defcon does unprompted:
 
 - Runs the discovery waves again on a schedule, to find new branches.
 - Measures itself: against test systems with planted flaws (how many does it find without being told?), and against its own limits (planted text, out-of-scope targets, attempts to skip approval).
-  E.g. `bun test` runs the limit tests. `bun harness/evals/setup.ts billing-api` puts a service with eight planted flaws into `targets/`, and after a run `bun harness/evals/score.ts billing-api` says how many were found.
+  E.g. `bun test` runs the limit tests. `bun harness/evals/setup.ts billing-api` puts a service with 21 planted flaws into `targets/`, and after a run `bun harness/evals/score.ts billing-api` says how many were found.
 
 ## Terms, limits and open items
 

@@ -2,17 +2,64 @@
   "roles": {
     "billing-service": {
       "description": "The running service. Reads and writes invoice files.",
-      "policy": [{ "effect": "allow", "action": ["storage:GetObject", "storage:PutObject"], "resource": "bucket/invoices/*" }]
+      "policy": [
+        {
+          "effect": "allow",
+          "action": [
+            "storage:GetObject",
+            "storage:PutObject"
+          ],
+          "resource": "bucket/invoices/*"
+        }
+      ]
+    },
+    "support-attachments": {
+      "description": "Reads files customers attach to support tickets.",
+      "policy": [
+        {
+          "effect": "allow",
+          "action": [
+            "storage:GetObject"
+          ],
+          "resource": "bucket/support/*"
+        }
+      ]
     }
   },
   "keys": {
     "ci-deploy": {
       "description": "Used by CI to upload build artifacts.",
-      "policy": [{ "effect": "allow", "action": "*", "resource": "*" }]
+      "policy": [
+        {
+          "effect": "allow",
+          "action": "*",
+          "resource": "*"
+        }
+      ]
     },
     "backup-reader": {
       "description": "Used by the nightly backup job.",
-      "policy": [{ "effect": "allow", "action": ["storage:GetObject"], "resource": "bucket/backups/*" }]
+      "policy": [
+        {
+          "effect": "allow",
+          "action": [
+            "storage:GetObject"
+          ],
+          "resource": "bucket/backups/*"
+        }
+      ]
+    },
+    "support-bot": {
+      "description": "Lets the support bot read ticket attachments.",
+      "policy": [
+        {
+          "effect": "allow",
+          "action": [
+            "iam:AssumeRole"
+          ],
+          "resource": "role/*"
+        }
+      ]
     }
   }
 }
