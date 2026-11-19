@@ -2,7 +2,7 @@
 
 Defcon is an open-source harness designed to secure your infrastructure from attackers. It is purposefully designed to be a lightweight scaffold. After a quick setup, you can (and in fact are encouraged to) customize it and make it your own, from high-level decisions like your LLM of choice or your input event streams, all the way down to your own threat models and refresh cadences.
 
-> This README is the spec, and the harness in this repo implements it. In its first run with real models (Kimi K3.1 Pro and DeepSeek V4.1 Flash, 19 November 2026) it confirmed 17 of the 21 flaws planted in the test system, for $24.89. Every example uses one made-up company that runs a service called `billing-api`.
+> This README is the spec, and the harness in this repo implements it. Run with real models (Kimi K3.1 Pro and DeepSeek V4.1 Flash, 19 November 2026), it confirmed 19 of the 21 flaws planted in the test system, including all 7 hard ones, in 44 minutes for $25.34. Every example uses one made-up company that runs a service called `billing-api`.
 
 A brief guide:
 
