@@ -84,6 +84,13 @@ describe("permissions only narrow", () => {
   test("a target reached with ..", () => refused({ targets: ["app/../other"] }));
   test("an action the parent lacks", () => refused({ actions: ["revoke_key"] }));
   test("more budget than the parent has left", () => refused({ budget: 5 }));
+  test("all of the parent's budget, leaving it nothing to read reports with", () => refused({ budget: 0.95 }));
+  test("a target written as /targets/app is the same target", async () => {
+    const orphan = agent(h, "coordinator");
+    h.db.run("update agents set status = 'done' where id = ?", [orphan().id]);
+    // The path is accepted and narrowed; the start is then refused because the starter has stopped.
+    expect((await agents.start(h, orphan(), child({ ...base, targets: ["/targets/app/src"] }))).report).toContain("has stopped");
+  });
   test("the leader starts coordinators only", () => expect(call(h, agent(h, "leader")(), "start_agent", { role: "worker", model: "small", task: "x", budget: 0.1 })).rejects.toThrow("coordinators only"));
 });
 

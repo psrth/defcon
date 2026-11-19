@@ -35,9 +35,11 @@ export async function run(h: Harness, discoverEvery: number) {
   // Claims that were unchecked when the swarm last finished. Only new ones start it again,
   // so a claim that cannot be checked does not wake the leader every minute.
   let known = new Set<string>();
+  let working = 0; // events the swarm has not finished with
   const handle = (event: Event) => {
     if (event.discover) h.db.run("insert into discoveries (at) values (?)", [Math.floor(Date.now() / 1000)]);
-    return react(h, event).then(() => {
+    working++;
+    return react(h, event).finally(() => working--).then(() => {
       // Discovery counts only once the swarm has added a claim of its own.
       if (h.db.query("select 1 from claims where origin = 'swarm' and base = 0 and id != ?").get(graph.TOP)) graph.discovered(h.db);
       known = new Set(graph.unchecked(h.db));
@@ -50,6 +52,8 @@ export async function run(h: Harness, discoverEvery: number) {
   handle({ what: fresh ? "first start" : "defcon started", discover: fresh });
 
   setInterval(() => {
+    // While the swarm is at work, claims go unchecked and back as part of that work. That is not news.
+    if (working) return;
     const last = h.db.query<{ at: number | null }, []>("select max(at) at from discoveries").get()!.at ?? 0;
     if (Date.now() / 1000 - last > discoverEvery) return handle({ what: "scheduled discovery", discover: true });
     const stale = graph.unchecked(h.db).filter((id) => !known.has(id));

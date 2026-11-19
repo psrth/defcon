@@ -18,4 +18,7 @@ Breaking claims down only gives categories. The specific claims come from what i
    E.g. invoices are readable through `GET /invoices/:id` and through `GET /export/invoices/:id`. Both get "returns data only to its owner". The second one is the one people forget.
 5. Also look for signs that something is already wrong: keys in git history, accounts nobody would recognise, things that are public and should not be. Add a claim for each.
 
+Word each claim at the level its control can express. A storage policy can say which bucket and which actions; it cannot say "only the files tonight's job needs".
+E.g. write "the backup-reader key can only read the backups bucket", not "the backup-reader key can read only the backup objects it requires".
+
 Add a claim even when you suspect it is false. Checking comes later, by someone else. Report what you could not see, so it becomes a claim that stays unchecked.
