@@ -66,8 +66,8 @@ Evidence      Analytical: ownership check in refunds.ts, line 42
               refunds; all were denied
 Dependencies  targets/billing-api/src/billing/refunds.ts
 Trigger       That file changes. TTL: 30 days
-History       14 Nov, smart model, checked by a second model: true
-              2 Nov, smart model: true
+History       14 Nov, small model, attacked by a second agent: true
+              2 Nov, saved test, run as code: true
 ```
 
 #### The swarm writes the claims
@@ -97,12 +97,11 @@ E.g. you tell your agent "the analytics vendor must never receive card numbers".
    E.g. "The search endpoint cannot be used for SQL injection."
 2. **Analytical**: it reads the code and config, writes an argument, and writes a prediction of what should be observable if the claim is true.
    E.g. "All 4 queries in search.ts use parameters, so input cannot change a query. Prediction: no injection input will alter one."
-3. **Adversarial**: a different worker gets the claim and the prediction and tries to break it. The first attack runs on the small model. If the claim survives, a second worker on a different model from the one that wrote the argument attacks it again. Inputs are harmless (they detect a flaw and never change data), and it runs in a sandbox or on staging.
+3. **Adversarial**: a different worker gets the claim and the prediction and tries to break it. Inputs are harmless (they detect a flaw and never change data), and it runs in a sandbox or on staging.
    E.g. it starts billing-api in its sandbox and sends 500 injection inputs to the search endpoint as a logged-in customer. None succeeds.
 4. **Proved**: for the few kinds of claim where a formal tool exists, the tool's result is the evidence.
    E.g. for "this bucket is not public", the cloud provider's access analysis shows that no policy grants public access.
-5. The harness sets the state by rule. False: a counterexample from any model, which is stored. True: an argument that survived an attack by a different model, or a proof. Unchecked: anything else, with the reason.
-   E.g. the small model argues a claim holds, and the small model fails to break it. That is not enough. The smart model attacks it too before it is marked true.
+5. The harness sets the state by rule. True: an argument and no counterexample, or a proof. False: a counterexample, which is stored. Unchecked: anything else, with the reason.
 6. The adversarial test is saved with the claim, so the next re-check runs as plain code.
 
 Four claims, and how each one ends up:
@@ -139,7 +138,7 @@ There are three foundation units of the system:
   - A job can wait on another. The adversarial check waits for the analytical one.
   - When the month's spend limit is reached, the queue pauses.
 
-  Smart (expensive) models go where reasoning is needed, cheap models everywhere else, and plain code wherever a saved test will do. Agents do not message each other: each one writes its result to the graph, where the others can read it. The base prompt for each role lives in one folder.
+  The smart (expensive) model does the big-picture work: the threat model, breaking claims down, looking for gaps, and reading a change. The small model checks claims, because a check is one claim, one target and a concrete question. Plain code runs wherever a saved test will do. Agents do not message each other: each one writes its result to the graph, where the others can read it. The base prompt for each role lives in one folder.
   E.g. a claim goes out of date. The queue adds `test:<claim>`, which re-runs its saved test as code. The test fails, so the queue adds `analytical:<claim>` and `adversarial:<claim>`, and the second waits for the first.
 - **Events**: incoming streams that are always monitored, with a filter on top. The filter is code. It marks the claims that depend on the event as unchecked. A reader then reads the change and marks any other claims it affects. The reader can add to what the filter marked, never remove from it.
   E.g. a push adds `export.ts`, a new route that returns invoices. No claim depends on that file yet, so the filter marks nothing. The reader reads the diff and marks "a customer can read only their own invoices" as unchecked.
