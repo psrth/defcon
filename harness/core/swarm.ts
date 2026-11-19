@@ -198,7 +198,7 @@ export const tools: Tool[] = [
   },
   {
     name: "submit_attempt",
-    description: "The adversarial check. Submit what you tried in order to break the claim. Give a counterexample if you broke it. Save your test so the next re-check can run it as plain code. If the claim survives, a second agent on a different model may attack it again before it is marked true.",
+    description: "The adversarial check. Submit what you tried in order to break the claim. Give a counterexample if you broke it. Save your test so the next re-check can run it as plain code.",
     parameters: object(
       {
         claim: text("the claim's id"),
@@ -218,9 +218,6 @@ export const tools: Tool[] = [
       if (!arg) throw new Error("this claim has no argument yet. The analytical check comes first");
       const m = h.config.models;
       if (arg.agent === a.id) throw new Error("the adversarial check must be done by a different agent than the analytical check");
-      // Any model may break a claim: a counterexample is concrete. But "nothing broke it" only counts
-      // from a different model than the one that wrote the argument.
-      const sameModel = arg.model === m[a.model] && m.smart !== m.small;
       holds(h, a, args.claim, "adversarial");
       if (args.test?.files?.some((f: { path: string }) => f.path.startsWith("/") || f.path.split("/").includes(".."))) throw new Error("test files are written relative to /work");
       const { argument, prediction } = JSON.parse(arg.body);
@@ -228,14 +225,7 @@ export const tools: Tool[] = [
       const dir = evidenceDir(h, args.claim);
       await mkdir(dir, { recursive: true });
       if (args.test) await Bun.write(join(dir, "test.json"), JSON.stringify({ ...args.test, targets: a.permissions.targets }));
-      const survivedSameModel = sameModel && !args.counterexample;
-      const state = graph.settle(h.db, args.claim, {
-        model: `${arg.model}, checked by ${m[a.model]}`,
-        argument,
-        prediction,
-        ...(survivedSameModel ? { first_attempt: args.attempt, reason: "it survived an attack by the same model that argued for it; a different model attacks it next" } : { attempt: args.attempt }),
-        counterexample: args.counterexample || undefined,
-      } as any);
+      const state = graph.settle(h.db, args.claim, { model: `${arg.model}, checked by ${m[a.model]}`, argument, prediction, attempt: args.attempt, counterexample: args.counterexample || undefined } as any);
       await Bun.write(join(dir, "check.json"), JSON.stringify({ claim: args.claim, state, argument, prediction, attempt: args.attempt, counterexample: args.counterexample }, null, 1));
       return `the harness set the claim to: ${state}`;
     },
@@ -307,7 +297,7 @@ export async function recheck(h: Harness, claim: string): Promise<boolean> {
 // ---- Jobs. Code decides what work exists, in what order, and with which permissions. Models do the work inside a job.
 
 // One row per kind of job that runs a model: which skill, which model, and the most it may spend in US dollars.
-// A claim only becomes true after an attack by a different model than the one that wrote its argument.
+// The analytical and adversarial checks of a claim are always done by different agents.
 export const JOBS = {
   mark: { skill: "mark", model: "smart", budget: 0.5 },
   "threat-model": { skill: "threat-model", model: "smart", budget: 2 },
@@ -317,10 +307,10 @@ export const JOBS = {
   "gap-pass": { skill: "gap-pass", model: "smart", budget: 2 },
   wildcard: { skill: "wildcard", model: "smart", budget: 1.5 },
   "set-risk": { skill: "set-risk", model: "small", budget: 0.5 },
+  // Checking is the small model's work: one claim, one target, a concrete question. The smart model is kept for
+  // the big-picture jobs above. A check that the small model fails to finish is retried once on the smart model.
   analytical: { skill: "analytical", model: "small", budget: 0.5 },
-  // The first attack is cheap. Most false claims fall here. Only a claim that survives it is attacked again, by the other model.
   adversarial: { skill: "adversarial", model: "small", budget: 0.5 },
-  second: { skill: "adversarial", model: "smart", budget: 1.5 },
 } as const satisfies Record<string, { skill: string; model: "smart" | "small"; budget: number }>;
 const MAX_WAVES = 4;
 
@@ -346,12 +336,7 @@ function priority(h: Harness, claim: string): number {
 }
 
 // Queues what one claim still needs. Job ids are fixed per claim, so nothing is ever queued twice.
-const needsSecond = (h: Harness, claim: string) => {
-  const [arg, att] = [part(h, claim, "argument"), part(h, claim, "attempt")];
-  return !!arg && !!att && arg.model === att.model && !JSON.parse(att.body).counterexample && graph.unchecked(h.db).includes(claim);
-};
 function queueChecks(h: Harness, claim: string) {
-  if (needsSecond(h, claim)) return queue.add(h.db, { id: `second:${claim}`, name: "second", data: { claim }, priority: 10, attempts: 2 });
   if (part(h, claim, "argument") && !part(h, claim, "attempt")) return queue.add(h.db, { id: `adversarial:${claim}`, name: "adversarial", data: { claim }, priority: 10, attempts: 2 });
   h.db.run("delete from checks where claim = ?", [claim]);
   queue.add(h.db, { id: `analytical:${claim}`, name: "analytical", data: { claim }, priority: priority(h, claim), attempts: 2 });
@@ -431,20 +416,6 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
     const { id, report } = await agent(h, "adversarial", { task: `Run the adversarial check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, actions: allowedActions(h), swap: job.attempts > 1 });
     if (!wrote(h, claim, id, "attempt", since)) gaveUp(h, job, `no adversarial result was written (${report.slice(0, 120)})`);
-    if (needsSecond(h, claim)) queueChecks(h, claim);
-    return report.slice(0, 300);
-  },
-
-  // The claim survived the first attack. Before it is marked true, the model that did not write its argument attacks it.
-  async second(job) {
-    const claim = job.data.claim as string;
-    if (!needsSecond(h, claim)) throw new queue.NoRetry("the claim no longer needs a second attack");
-    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
-    const m = h.config.models;
-    const model = part(h, claim, "argument")!.model === m.smart ? "small" : "smart";
-    const task = `Run the adversarial check on this one claim: ${claim}\n\nAn earlier attack by another agent did not break it. read_claim shows what that agent tried. Do not repeat it: go where it did not.`;
-    const { id, report } = await agent(h, "second", { task, targets: await targetsOf(h, claim), tools, actions: allowedActions(h), model });
-    if (part(h, claim, "attempt")?.agent !== id) gaveUp(h, job, `no second attack was written (${report.slice(0, 120)})`);
     return report.slice(0, 300);
   },
 
