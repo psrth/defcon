@@ -105,13 +105,14 @@ export async function place(h: Harness, id: string, targets: string[], agent: st
 // gets a sandbox, which holds only the target: the agent sends it commands through the shell tool.
 export async function start(
   h: Harness,
-  want: { role: Role; model: "smart" | "small"; prompt: string; task: string; permissions: Permissions },
+  want: { role: Role; model: "smart" | "small"; prompt: string; task: string; permissions: Permissions; sandbox?: boolean },
 ): Promise<{ id: string; report: string }> {
   want.permissions.targets = want.permissions.targets.map((t) => t.replace(/^\/*(targets\/)?|\/+$/g, ""));
   if (want.permissions.targets.some((t) => t.split("/").includes(".."))) throw new Error("a target cannot contain ..");
   const id = `${want.role}-${crypto.randomUUID().slice(0, 8)}`;
   const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
-  const sandboxed = want.role === "worker" && h.adapters.length > 0;
+  // A platform worker probes from here and needs no sandbox; a source worker gets one when a safe one exists.
+  const sandboxed = want.role === "worker" && h.adapters.length > 0 && (want.sandbox ?? true);
   h.db.run("insert into agents (id, token, role, model, prompt, task, permissions, sandboxed) values (?, ?, ?, ?, ?, ?, ?, ?)", [
     id, token, want.role, want.model, want.prompt, want.task, JSON.stringify(want.permissions), sandboxed ? 1 : 0,
   ]);

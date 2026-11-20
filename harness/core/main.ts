@@ -11,6 +11,7 @@ import * as dashboard from "./dashboard.ts";
 import * as events from "./events.ts";
 import * as graph from "./graph.ts";
 import { connect } from "./mcp.ts";
+import { http } from "./probe.ts";
 import * as proxy from "./proxy.ts";
 import * as queue from "./queue.ts";
 import { serve } from "./server.ts";
@@ -50,7 +51,7 @@ spend.init(db);
 actions.init(h);
 swarm.init(h);
 queue.init(db);
-h.tools = [...tools, ...swarm.tools, ...(await connect(h))];
+h.tools = [...tools, http, ...swarm.tools, ...(await connect(h))];
 
 serve(h, LOCAL, PORTS.api); // agents run on this machine; no sandbox can reach this
 dashboard.serve(h, PORTS.dashboard);
