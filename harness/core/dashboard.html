@@ -39,7 +39,7 @@
   };
   function claimLine(c) {
     const d = el("div"); d.append(el("span", c.state, "s " + c.state), " ", el("span", c.statement));
-    d.append(el("span", `  ${c.risk ? c.risk + " risk" : ""}${c.origin === "person" ? " · added by a person" : ""}${c.base ? " · base assumption" : ""}${c.reason && c.state !== "true" ? " · " + c.reason : ""}`, "dim"));
+    d.append(el("span", `  ${c.risk ? c.risk + " risk" : ""}${c.assessment ? " · " + c.assessment.tier : ""}${c.origin === "person" ? " · added by a person" : ""}${c.base ? " · base assumption" : ""}${c.reason && c.state !== "true" ? " · " + c.reason : ""}`, "dim"));
     d.onclick = () => { picked = c.id; render(); }; return d;
   }
   function tree(id, seen) {

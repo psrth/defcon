@@ -141,6 +141,28 @@ describe("checks: the harness sets the state, not the agent", () => {
   test("a different agent settles it, on any model", async () => { expect(await call(h, sameModel(), "submit_attempt", { claim: id, attempt: "tried" })).toContain("true"); });
 });
 
+describe("the eligibility gate: a false claim is assessed for real impact", () => {
+  const h = harness();
+  const id = graph.addClaim(h.db, { subject: "s", kind: "k", statement: "s", parent: graph.TOP });
+  const w = agent(h, "worker");
+  test("a true/unchecked claim cannot be assessed", () =>
+    expect(call(h, w(), "submit_assessment", { claim: id, tier: "realistic", reasoning: "x" })).rejects.toThrow("only a false claim"));
+  test("a false claim records a tier, preconditions and reasoning", async () => {
+    graph.settle(h.db, id, { model: "m", counterexample: "the export route returned another user's invoice" });
+    expect(await call(h, w(), "submit_assessment", { claim: id, tier: "conditional", preconditions: "needs the app to gate on a query param", reasoning: "integrator boundary, not framework" })).toBe("recorded");
+    const row = h.db.query<any,[string]>("select tier, preconditions from assessments where claim = ?").get(id);
+    expect(row.tier).toBe("conditional");
+  });
+  test("an unknown tier is rejected by the tool schema", async () => {
+    const t = swarm.tools.find((x) => x.name === "submit_assessment");
+    expect((t.parameters as any).properties.tier.enum).toEqual(["realistic", "conditional", "hardening", "not-impactful"]);
+  });
+  test("the assessment tier shows up where claims are read", () => {
+    const line = (swarm.tools.find((x) => x.name === "read_claims").run(h, {}, {})) as string;
+    expect(line).toContain("conditional");
+  });
+});
+
 describe("the job queue", () => {
   const fresh = () => { const db = graph.open(":memory:"); queue.init(db); return db; };
   const drain = async (db: any, processors: Record<string, queue.Processor>, concurrency = 2) => {

@@ -32,6 +32,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 - **Accept a false claim.** Record it through the harness with the person's name and an end date. Do this only when a person asks for it.
   `curl -X POST 127.0.0.1:7333/api/accept -H 'content-type: application/json' -d '{"by": "Sam", "claim": "<id>", "until": "2027-03-01"}'`
 - **Approve or deny a waiting action.** Never do this yourself. A person does it in the dashboard at `127.0.0.1:7333`.
+- **Tune the eligibility gate.** Edit `swarm/skills/assess.md`. It decides how a false claim is graded (realistic, conditional, hardening, not-impactful). For a specific programme, such as a bug-bounty scope, paste that programme's in-scope and out-of-scope rules into the rubric so the grade matches what will be accepted.
 - **Add a kind of claim.** Add a claim type in `swarm/claims/`. The next discovery wave attaches it to everything it applies to.
 - **Change how often something is re-checked.** Change the TTL on its claim type in `swarm/claims/`.
 - **Add an event stream.** Add it in `connect/events/`, with the filter that says which claims it affects.
