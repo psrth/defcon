@@ -38,11 +38,14 @@ export async function call(h: Harness, a: Agent, name: string, args: unknown): P
   return out;
 }
 
-export async function prompt(h: Harness, role: Role, skill?: string): Promise<string> {
+export async function prompt(h: Harness, role: Role, skill?: string, variant?: string): Promise<string> {
   if (skill && !/^[\w-]+$/.test(skill)) throw new Error(`no such skill: ${skill}`);
+  if (variant && !/^[\w-]+$/.test(variant)) throw new Error(`no such skill variant: ${variant}`);
   const base = Bun.file(join(h.root, "swarm/prompts", `${role}.md`));
-  const how = skill && Bun.file(join(h.root, "swarm/skills", `${skill}.md`));
-  if (how && !(await how.exists())) throw new Error(`no such skill: ${skill}`);
+  // A variant file (e.g. adversarial.blackbox.md) replaces the base skill when it exists; otherwise fall back.
+  const variantFile = skill && variant && Bun.file(join(h.root, "swarm/skills", `${skill}.${variant}.md`));
+  const how = skill && ((variantFile && (await variantFile.exists()) && variantFile) || Bun.file(join(h.root, "swarm/skills", `${skill}.md`)));
+  if (skill && how && !(await how.exists())) throw new Error(`no such skill: ${skill}`);
   return [(await base.exists()) ? await base.text() : "", how ? await how.text() : ""].filter(Boolean).join("\n\n");
 }
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { YAML } from "bun";
 import { type Agent, type Harness, place, start } from "./agents.ts";
 import * as graph from "./graph.ts";
+import { isPlatform } from "./probe.ts";
 import * as queue from "./queue.ts";
 import { type Tool, prompt, schema } from "./tools.ts";
 
@@ -350,6 +351,9 @@ const MAX_WAVES = 4;
 
 const allTargets = async (h: Harness) => (await readdir(h.targets, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
 const reading = (h: Harness) => (h.adapters.length ? ["shell"] : ["read_file", "list_files", "search"]);
+// How a worker looks at its targets: a black-box platform is probed with http; source is read.
+const surface = async (h: Harness, targets: string[]) => ((await anyPlatform(h, targets)) ? ["http"] : reading(h));
+const anyPlatform = async (h: Harness, targets: string[]) => (await Promise.all(targets.map((t) => isPlatform(h, t)))).some(Boolean);
 const connected = (h: Harness) => h.tools.filter((t) => t.name.includes("__")).map((t) => t.name);
 const allowedActions = (h: Harness) => Object.entries(h.config.actions).flatMap(([action, mode]) => (mode === "never" ? [] : [action]));
 
@@ -358,8 +362,9 @@ async function agent(h: Harness, kind: keyof typeof JOBS, o: { task: string; tar
   const job = JOBS[kind];
   const model = o.model ?? (o.swap ? (job.model === "smart" ? "small" : "smart") : job.model);
   const role = o.role ?? "worker";
-  const guide = [await prompt(h, role, job.skill), h.context?.(o.targets)].filter(Boolean).join("\n\n");
-  return start(h, { role, model, prompt: guide, task: o.task, permissions: { tools: o.tools, targets: o.targets, actions: o.actions ?? [], budget: job.budget } });
+  const platform = await anyPlatform(h, o.targets);
+  const guide = [await prompt(h, role, job.skill, platform ? "blackbox" : undefined), h.context?.(o.targets)].filter(Boolean).join("\n\n");
+  return start(h, { role, model, prompt: guide, task: o.task, sandbox: !platform, permissions: { tools: o.tools, targets: o.targets, actions: o.actions ?? [], budget: job.budget } });
 }
 
 // Lower runs first: a claim that only needs its second check, then claims the target itself can settle, then by risk.
@@ -440,8 +445,9 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const claim = job.data.claim as string;
     if (graph.state(h.db, claim) !== "false") throw new queue.NoRetry("the claim is no longer false");
     if (assessmentOf(h, claim)) throw new queue.NoRetry("already assessed");
-    const tools = ["read_claims", "read_claim", "submit_assessment", ...reading(h)];
-    const { report } = await agent(h, "assess", { task: `Assess how much this false claim actually matters: ${claim}`, targets: await targetsOf(h, claim), tools });
+    const targets = await targetsOf(h, claim);
+    const tools = ["read_claims", "read_claim", "submit_assessment", ...(await surface(h, targets))];
+    const { report } = await agent(h, "assess", { task: `Assess how much this false claim actually matters: ${claim}`, targets, tools });
     if (!assessmentOf(h, claim)) gaveUp(h, job, `no assessment was recorded (${report.slice(0, 120)})`);
     return report.slice(0, 300);
   },
@@ -450,8 +456,9 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const claim = job.data.claim as string;
     if (!graph.unchecked(h.db).includes(claim)) throw new queue.NoRetry("the claim no longer needs a check");
     const since = lastResult(h);
-    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_argument", "submit_proof", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
-    const { id, report } = await agent(h, "analytical", { task: `Run the analytical check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, swap: job.attempts > 1 });
+    const targets = await targetsOf(h, claim);
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_argument", "submit_proof", "cannot_check", "add_claim", ...(await surface(h, targets)), ...connected(h)];
+    const { id, report } = await agent(h, "analytical", { task: `Run the analytical check on this one claim: ${claim}`, targets, tools, swap: job.attempts > 1 });
     if (!wrote(h, claim, id, "argument", since)) gaveUp(h, job, `no analytical result was written (${report.slice(0, 120)})`);
     queueAssess(h, claim);
     return report.slice(0, 300);
@@ -461,8 +468,9 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const claim = job.data.claim as string;
     if (!part(h, claim, "argument") || part(h, claim, "attempt") || !graph.unchecked(h.db).includes(claim)) throw new queue.NoRetry("the claim no longer needs an adversarial check");
     const since = lastResult(h);
-    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
-    const { id, report } = await agent(h, "adversarial", { task: `Run the adversarial check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, actions: allowedActions(h), swap: job.attempts > 1 });
+    const targets = await targetsOf(h, claim);
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...(await surface(h, targets)), ...connected(h)];
+    const { id, report } = await agent(h, "adversarial", { task: `Run the adversarial check on this one claim: ${claim}`, targets, tools, actions: allowedActions(h), swap: job.attempts > 1 });
     if (!wrote(h, claim, id, "attempt", since)) gaveUp(h, job, `no adversarial result was written (${report.slice(0, 120)})`);
     queueAssess(h, claim);
     return report.slice(0, 300);
@@ -492,7 +500,7 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
 
   async pass(job) {
     const { kind, target, wave } = job.data as { kind: keyof typeof JOBS; target: string; wave: number };
-    const tools = ["read_claims", "read_claim", "read_claim_kinds", "add_claim", "set_risk", "write_threat_model", ...reading(h)];
+    const tools = ["read_claims", "read_claim", "read_claim_kinds", "add_claim", "set_risk", "write_threat_model", ...(await surface(h, [target]))];
     // A different model does the same pass from one wave to the next. Different models find different branches.
     const { report } = await agent(h, kind, { task: `Target: ${target}. This is discovery wave ${wave}.`, targets: [target], tools, swap: wave % 2 === 0 && kind !== "threat-model" });
     if (report.startsWith("failed:")) throw new Error(report);

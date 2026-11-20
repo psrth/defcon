@@ -241,6 +241,12 @@ defcon/
 - **`data/`** belongs to the harness. Swarm agents reach it only through tools. The dashboard and your own agent read it directly.
 - When defcon checks a target, it never loads that target's own agent instructions. They belong to the target and could be planted.
 
+### A target with no source: black-box platforms
+
+A target can be a live platform instead of a repository. A folder under `targets/` holding a `platform.yaml` — what the platform is, which hosts a worker may reach, and an API base whose requests are authenticated for the worker — is a black-box target. Workers get the `http` tool in place of the source-reading tools, and no sandbox: there is no source to read, so claims are settled by probing. The threat model is written from recon rather than from reading, and each check reasons from a baseline probe (analytical) and then attacks by probing (adversarial); evidence is a request and its response, not a file and a line.
+
+The credential never leaves the harness. The agent calls `http`; the harness attaches the auth header and forces the locked tenant parameters, exactly as it attaches the model key — so no token, and no way past the tenant scope, ever reaches the agent. The `http` tool reaches only the hosts the manifest allows, refuses the harness and private or metadata addresses, does not follow redirects, and is rate-limited across all workers at once. Black-box mode needs no gVisor, because nothing from the target is ever run.
+
 ## Getting started (human / agent)
 
 #### Human

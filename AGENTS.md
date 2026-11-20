@@ -9,7 +9,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 | Folder | What it holds | Edit it? |
 |---|---|---|
 | `defcon.yaml` | Models, sandboxes, permissions, kinds of action | Yes |
-| `targets/` | What defcon protects. Repos are cloned here | Add or remove targets |
+| `targets/` | What defcon protects. Repos are cloned here; a folder with a `platform.yaml` is a black-box live platform | Add or remove targets |
 | `swarm/prompts/` | Base prompts for the reader and the workers | Yes |
 | `swarm/skills/` | How to do each kind of work | Yes |
 | `swarm/claims/` | Kinds of claim, default TTLs, test inputs | Yes |
@@ -25,6 +25,7 @@ If you were asked to install defcon for the first time, stop and read `setup/SET
 - **Change which model or budget a kind of job gets.** Edit the `JOBS` table at the top of the jobs section in `harness/core/swarm.ts`. The analytical and adversarial checks must stay on different models.
 - **Use a different model.** Edit `models` in `defcon.yaml`: the base URL, where the token lives, the smart model and the small model.
 - **Protect another repo.** Clone it into `targets/`.
+- **Protect a live platform with no source.** Put a folder under `targets/` holding a `platform.yaml`: what the platform is, the `hosts` a worker may reach, and an `api` base (`host`, `auth: env:NAME`, optional `scheme`/`header`, and `lock_query` for the tenant scope it cannot change). Set `rate_limit_qps` (and a shared `rate_limit_group` across manifests that hit the same domain). Workers then probe it with the `http` tool instead of reading source, and use the `*.blackbox.md` skills. The credential stays in the harness; it is never put in `platform.yaml` or shown to an agent. For a bug-bounty scope, also paste that programme's rules into `swarm/skills/assess.md` (and `assess.blackbox.md`).
 - **Change the limits.** Edit `spend` and `sandbox` in `defcon.yaml`: the monthly spend, and how many agents and sandboxes run at once.
 - **Add one claim by hand.** Add it through the harness, never by writing to `data/`. It is stored as added by a person, and the swarm cannot delete it.
   `curl -X POST 127.0.0.1:7333/api/claims -H 'content-type: application/json' -d '{"by": "Sam", "parent": "<id of the claim it supports>", "subject": "analytics vendor", "kind": "never receives card numbers", "statement": "The analytics vendor never receives card numbers", "risk": "high"}'`
