@@ -103,6 +103,8 @@ E.g. you tell your agent "the analytics vendor must never receive card numbers".
    E.g. for "this bucket is not public", the cloud provider's access analysis shows that no policy grants public access.
 5. The harness sets the state by rule. True: an argument and no counterexample, or a proof. False: a counterexample, which is stored. Unchecked: anything else, with the reason.
 6. The adversarial test is saved with the claim, so the next re-check runs as plain code.
+7. A false claim is then **assessed**: how much does it actually matter? A worker grades it against a rubric you can tune — is it exploitable under the default configuration, by the stated attacker, crossing a boundary this system is responsible for, or does it need a non-default setting or the integrator's own insecure code? The grade (realistic, conditional, hardening, not-impactful) and its preconditions are stored with the claim, so the graph separates a true-but-inert code fact from something worth acting on.
+   E.g. a filter is found incomplete, but reaching an internal target through the gap needs a non-default deployment. The claim is false, graded "conditional", with that precondition recorded.
 
 Four claims, and how each one ends up:
 

@@ -25,6 +25,7 @@ export function init(h: Harness) {
     );
     create table if not exists corrections (claim text not null, by text not null, at integer not null, text text not null);
     create table if not exists threat_models (target text primary key, body text not null, at integer not null);
+    create table if not exists assessments (claim text primary key, tier text not null, preconditions text, reasoning text, model text not null, at integer not null);
   `);
   // Context before hunting: every agent started on a target is given that target's threat model.
   h.context = (targets) =>
@@ -52,6 +53,15 @@ export function ttlSeconds(ttl = "30d"): number {
 const evidenceDir = (h: Harness, claim: string) => join(h.root, "data/evidence", createHash("sha1").update(claim).digest("hex").slice(0, 12));
 const part = (h: Harness, claim: string, which: "argument" | "attempt") =>
   h.db.query<{ agent: string; model: string; body: string }, [string, string]>("select * from checks where claim = ? and part = ?").get(claim, which);
+const assessmentOf = (h: Harness, claim: string) =>
+  h.db.query<{ tier: string; preconditions: string | null }, [string]>("select tier, preconditions from assessments where claim = ?").get(claim);
+// A false claim that has not yet been judged.
+function queueAssess(h: Harness, claim: string) {
+  if (graph.state(h.db, claim) === "false" && !assessmentOf(h, claim)) {
+    queue.add(h.db, { id: `assess:${claim}`, name: "assess", data: { claim }, priority: 8, attempts: 2 });
+  }
+}
+
 const exists = (h: Harness, claim: string) => {
   if (!h.db.query("select 1 from claims where id = ?").get(claim)) throw new Error(`no such claim: ${claim}. Use the id exactly as read_claims shows it`);
 };
@@ -70,7 +80,9 @@ function line(h: Harness, id: string, t: number) {
   // A person's corrections travel with the claim, so every agent that reads it sees them.
   const fixes = h.db.query<{ by: string; text: string }, [string]>("select by, text from corrections where claim = ?").all(id).map((x) => `correction from ${x.by}: ${x.text}`);
   const notes = [c.origin === "person" && "added by a person", c.base && "base assumption", c.reason, ...fixes].filter(Boolean).join("; ");
-  return `[${graph.state(h.db, id, t)}${c.risk ? `, ${c.risk} risk` : ""}] ${id} :: ${c.statement}${notes ? ` (${notes})` : ""}`;
+  const a = assessmentOf(h, id);
+  const tier = a ? `, ${a.tier}` : "";
+  return `[${graph.state(h.db, id, t)}${c.risk ? `, ${c.risk} risk` : ""}${tier}] ${id} :: ${c.statement}${notes ? ` (${notes})` : ""}`;
 }
 
 export const tools: Tool[] = [
@@ -113,6 +125,7 @@ export const tools: Tool[] = [
           under: q("select child, control from links where parent = ?"),
           argument: JSON.parse(part(h, args.claim, "argument")?.body ?? "null"),
           attempt: JSON.parse(part(h, args.claim, "attempt")?.body ?? "null"),
+          assessment: h.db.query<any, [string]>("select tier, preconditions, reasoning from assessments where claim = ?").get(args.claim) ?? null,
           history: q("select at, model, state from history where claim = ? order by at desc limit 10"),
         },
         null,
@@ -256,6 +269,25 @@ export const tools: Tool[] = [
     },
   },
   {
+    name: "submit_assessment",
+    description: "Record how much a false claim actually matters, after judging it against the assess rubric. Use one tier and name the preconditions.",
+    parameters: object(
+      {
+        claim: text("the claim's id"),
+        tier: { type: "string", enum: ["realistic", "conditional", "hardening", "not-impactful"], description: "realistic: exploitable by default; conditional: needs a named precondition; hardening: no direct impact; not-impactful: works as designed or needs the integrator's insecure code" },
+        preconditions: text("every condition that must hold for the impact to be real, and the attacker's starting position; one line"),
+        reasoning: text("which boundary broke, whose responsibility it is, and the one fact that would most change the grade"),
+      },
+      ["claim", "tier", "reasoning"],
+    ),
+    roles: ["worker"],
+    run(h, _a, args) {
+      if (graph.state(h.db, args.claim) !== "false") throw new Error("only a false claim is assessed");
+      h.db.run("insert or replace into assessments (claim, tier, preconditions, reasoning, model, at) values (?, ?, ?, ?, ?, ?)", [args.claim, args.tier, args.preconditions ?? null, args.reasoning, "assessed", now()]);
+      return "recorded";
+    },
+  },
+  {
     name: "mark_unchecked",
     description: "Mark claims as out of date because of the change you were shown. You can add to what the filter already marked, never remove from it.",
     parameters: object({ claims: list("the ids of the claims the change affects"), reason: text("what in the change affects them") }),
@@ -311,6 +343,8 @@ export const JOBS = {
   // the big-picture jobs above. A check that the small model fails to finish is retried once on the smart model.
   analytical: { skill: "analytical", model: "small", budget: 0.5 },
   adversarial: { skill: "adversarial", model: "small", budget: 0.5 },
+  // Judgment about a false claim: does it actually matter? Kept on the smart model.
+  assess: { skill: "assess", model: "smart", budget: 0.5 },
 } as const satisfies Record<string, { skill: string; model: "smart" | "small"; budget: number }>;
 const MAX_WAVES = 4;
 
@@ -390,6 +424,8 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
       if (saved) queue.add(h.db, { id: `test:${id}`, name: "test", data: { claim: id }, priority: 5, attempts: 1 });
       else queueChecks(h, id);
     }
+    // Any claim already found false but not yet judged gets an assessment.
+    for (const r of h.db.query<{ id: string }, []>("select id from claims where state = 'false'").all()) queueAssess(h, r.id);
     return `${ids.length} claims queued`;
   },
 
@@ -399,6 +435,17 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     return "the saved test failed";
   },
 
+  // Judge how much a false claim matters, against the assess rubric.
+  async assess(job) {
+    const claim = job.data.claim as string;
+    if (graph.state(h.db, claim) !== "false") throw new queue.NoRetry("the claim is no longer false");
+    if (assessmentOf(h, claim)) throw new queue.NoRetry("already assessed");
+    const tools = ["read_claims", "read_claim", "submit_assessment", ...reading(h)];
+    const { report } = await agent(h, "assess", { task: `Assess how much this false claim actually matters: ${claim}`, targets: await targetsOf(h, claim), tools });
+    if (!assessmentOf(h, claim)) gaveUp(h, job, `no assessment was recorded (${report.slice(0, 120)})`);
+    return report.slice(0, 300);
+  },
+
   async analytical(job) {
     const claim = job.data.claim as string;
     if (!graph.unchecked(h.db).includes(claim)) throw new queue.NoRetry("the claim no longer needs a check");
@@ -406,6 +453,7 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_argument", "submit_proof", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
     const { id, report } = await agent(h, "analytical", { task: `Run the analytical check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, swap: job.attempts > 1 });
     if (!wrote(h, claim, id, "argument", since)) gaveUp(h, job, `no analytical result was written (${report.slice(0, 120)})`);
+    queueAssess(h, claim);
     return report.slice(0, 300);
   },
 
@@ -416,6 +464,7 @@ export const processors = (h: Harness): Record<string, queue.Processor> => ({
     const tools = ["read_claims", "read_claim", "read_claim_kinds", "reserve_claim", "submit_attempt", "cannot_check", "add_claim", ...reading(h), ...connected(h)];
     const { id, report } = await agent(h, "adversarial", { task: `Run the adversarial check on this one claim: ${claim}`, targets: await targetsOf(h, claim), tools, actions: allowedActions(h), swap: job.attempts > 1 });
     if (!wrote(h, claim, id, "attempt", since)) gaveUp(h, job, `no adversarial result was written (${report.slice(0, 120)})`);
+    queueAssess(h, claim);
     return report.slice(0, 300);
   },
 

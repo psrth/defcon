@@ -23,7 +23,7 @@ export function serve(h: Harness, port: number) {
         return json({
           top: graph.TOP,
           summary: graph.summary(h.db, graph.TOP, now),
-          claims: claims.map((c) => ({ ...c, state: graph.state(h.db, c.id, now) })),
+          claims: claims.map((c) => ({ ...c, state: graph.state(h.db, c.id, now), assessment: h.db.query<any,[string]>("select tier, preconditions from assessments where claim = ?").get(c.id) ?? null })),
           links: h.db.query("select parent, child, control from links").all(),
           actions: h.db.query("select * from actions order by id desc limit 200").all(),
           jobs: queue.counts(h.db),
